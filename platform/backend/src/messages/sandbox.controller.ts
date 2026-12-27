@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Post } from '@nestjs/common';
 import * as crypto from 'crypto';
-import { CurrentOrganizationId, CurrentUser } from '../common/auth';
+import { CurrentOrganizationId, CurrentUser, MembershipRoles } from '../common/auth';
 import { estimateSegments, normalizePhone } from '../common/security';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { AuditService } from '../audit/audit.service';
@@ -23,6 +23,7 @@ function classifyInbound(body: string): 'OPT_OUT' | 'OPT_IN' | 'HELP' | 'STANDAR
  * physical SIM delivery.
  */
 @Controller('v1/sandbox')
+@MembershipRoles('OWNER', 'ADMIN', 'MEMBER')
 export class SandboxController {
   constructor(
     private readonly webhooks: WebhooksService,

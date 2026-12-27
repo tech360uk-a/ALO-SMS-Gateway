@@ -17,7 +17,10 @@ data class BatchRecipientParseResult(
 
 object SmsSegmentCalculator {
 
-    private val E164_REGEX = Regex("^\\+?[1-9]\\d{6,14}$")
+    private val E164_REGEX = Regex("^\\+[1-9]\\d{7,14}$")
+    private val PHONE_CHARACTERS = Regex("^(?:\\+|00)?[0-9\\s().-]+$")
+    private val BD_LOCAL = Regex("^01[3-9]\\d{8}$")
+    private val BD_NATIONAL = Regex("^1[3-9]\\d{8}$")
 
     fun parseRecipientBatch(rawInput: String): BatchRecipientParseResult {
         val tokens = rawInput.split('\n', ',', ';')
@@ -84,16 +87,31 @@ object SmsSegmentCalculator {
         )
     }
 
+    /**
+     * Canonical E.164 identity shared with the independent backend. Explicit
+     * international input and Bangladesh local/national forms are accepted;
+     * an ambiguous bare national number is rejected instead of guessed.
+     */
     fun normalizePhoneNumber(raw: String): String {
         val trimmed = raw.trim()
-        val hasPlus = trimmed.startsWith("+")
+        if (trimmed.isEmpty() || trimmed.any { it.isLetter() } || !PHONE_CHARACTERS.matches(trimmed)) {
+            return ""
+        }
         val digits = trimmed.filter { it.isDigit() }
-        return if (hasPlus) "+$digits" else digits
+        if (digits.isEmpty()) return ""
+        val candidate = when {
+            trimmed.startsWith("+") -> "+$digits"
+            trimmed.startsWith("00") -> "+${digits.substring(2)}"
+            digits.startsWith("880") -> "+$digits"
+            BD_LOCAL.matches(digits) -> "+880${digits.substring(1)}"
+            BD_NATIONAL.matches(digits) -> "+880$digits"
+            else -> return ""
+        }
+        return candidate.takeIf { E164_REGEX.matches(it) }.orEmpty()
     }
 
     fun isValidPhoneNumber(raw: String): Boolean {
-        val normalized = normalizePhoneNumber(raw)
-        return E164_REGEX.matches(normalized)
+        return E164_REGEX.matches(normalizePhoneNumber(raw))
     }
 
     fun computeRetryBackoffMillis(retryCount: Int): Long {

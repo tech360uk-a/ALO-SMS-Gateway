@@ -1,13 +1,13 @@
 import {
   CanActivate,
-  HttpException,
-  HttpStatus,
-  createParamDecorator,
   ExecutionContext,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   SetMetadata,
   UnauthorizedException,
+  createParamDecorator,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -18,16 +18,24 @@ import { RateLimitService } from './rate-limit';
 
 export const IS_PUBLIC_KEY = 'isPublic';
 export const ROLES_KEY = 'requiredRoles';
+export const MEMBERSHIP_ROLES_KEY = 'requiredMembershipRoles';
 export const API_KEY_SCOPES_KEY = 'requiredApiKeyScopes';
 export const DEVICE_AUTH_KEY = 'deviceAuth';
+export const SELF_AUTH_KEY = 'selfAuth';
+export const ORGANIZATION_OPTIONAL_KEY = 'organizationOptional';
 
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES_KEY, roles);
+export const MembershipRoles = (...roles: MembershipRole[]) =>
+  SetMetadata(MEMBERSHIP_ROLES_KEY, roles);
 export const ApiKeyScopes = (...scopes: string[]) =>
   SetMetadata(API_KEY_SCOPES_KEY, scopes);
-/** Route requires a paired-device token (Authorization: Bearer <deviceToken>
- *  plus X-ALO-Device-Id), used by the Android app's internal endpoints. */
+/** Route requires a paired-device token and X-ALO-Device-Id. */
 export const DeviceAuth = () => SetMetadata(DEVICE_AUTH_KEY, true);
+/** Self-service routes do not require an organization to be selected. */
+export const SelfAuth = () => SetMetadata(SELF_AUTH_KEY, true);
+/** Routes such as organization list/create may run without a selected org. */
+export const OrganizationOptional = () => SetMetadata(ORGANIZATION_OPTIONAL_KEY, true);
 
 export const CurrentUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext) => ctx.switchToHttp().getRequest().user,
@@ -50,23 +58,16 @@ export interface AuthenticatedUser {
 }
 
 const ROLE_RANK: Record<MembershipRole, number> = {
+  VIEWER: 0,
   MEMBER: 1,
   ADMIN: 2,
   OWNER: 3,
 };
 
 export function roleAtLeast(actual: MembershipRole, minimum: MembershipRole): boolean {
-  return ROLE_RANK[actual] >= ROLE_RANK[minimum];
+  return (ROLE_RANK[actual] ?? -1) >= (ROLE_RANK[minimum] ?? Number.MAX_SAFE_INTEGER);
 }
 
-/**
- * Single global guard resolving one of three principals:
- *  1. paired device (deviceToken + X-ALO-Device-Id) on @DeviceAuth routes,
- *  2. customer API key (x-api-key or Bearer alo_live_…) with scope checks,
- *  3. user JWT, with organization context resolved from the
- *     x-organization-id header or the user's sole membership.
- * The resolved organizationId is tenant-scoping for every downstream query.
- */
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
@@ -84,6 +85,7 @@ export class AuthGuard implements CanActivate {
     ])) {
       return true;
     }
+
     const req = context.switchToHttp().getRequest();
     const isDeviceRoute = this.reflector.getAllAndOverride<boolean>(DEVICE_AUTH_KEY, [
       context.getHandler(),
@@ -97,9 +99,10 @@ export class AuthGuard implements CanActivate {
     const apiKeyCandidate = this.extractApiKey(req);
     if (apiKeyCandidate) {
       await this.authenticateApiKey(req, context, apiKeyCandidate);
-      return true;
+    } else {
+      await this.authenticateUser(req, context);
     }
-    await this.authenticateUser(req);
+    this.enforceMembershipPolicy(context, req);
     return true;
   }
 
@@ -122,7 +125,10 @@ export class AuthGuard implements CanActivate {
     if (!deviceId || !token) {
       throw new UnauthorizedException('Device credentials required');
     }
-    const device = await this.prisma.device.findUnique({ where: { id: deviceId } });
+    const device = await this.prisma.device.findUnique({
+      where: { id: deviceId },
+      include: { organization: true },
+    });
     if (
       !device ||
       !device.deviceTokenHash ||
@@ -132,6 +138,12 @@ export class AuthGuard implements CanActivate {
     }
     if (device.tokenExpiresAt && device.tokenExpiresAt.getTime() < Date.now()) {
       throw new UnauthorizedException('Device token expired');
+    }
+    if (device.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Device is not active');
+    }
+    if (!device.organization.isActive) {
+      throw new UnauthorizedException('Organization is not active');
     }
     req.device = { id: device.id, organizationId: device.organizationId, status: device.status };
     req.organizationId = device.organizationId;
@@ -156,23 +168,26 @@ export class AuthGuard implements CanActivate {
     if (key.expiresAt && key.expiresAt.getTime() < Date.now()) {
       throw new UnauthorizedException('API key expired');
     }
-    const required = this.reflector.getAllAndOverride<string[]>(API_KEY_SCOPES_KEY, [
+
+    const required = this.reflector.getAllAndOverride<string[] | undefined>(API_KEY_SCOPES_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-    if (required?.length) {
-      const missing = required.filter((s) => !key.scopes.includes(s));
-      if (missing.length) {
-        throw new ForbiddenException(`API key missing scope(s): ${missing.join(', ')}`);
-      }
+    // Default deny: an API key is never sufficient by itself for a route that
+    // has not explicitly declared the scopes it accepts.
+    if (!required?.length) {
+      throw new ForbiddenException('API key is not authorized for this route');
     }
-    if (!this.rateLimit.tryAcquire(`apikey:${key.id}`, 600, 60_000)) {
+    const missing = required.filter((s) => !key.scopes.includes(s));
+    if (missing.length) {
+      throw new ForbiddenException(`API key missing scope(s): ${missing.join(', ')}`);
+    }
+    if (!(await this.rateLimit.tryAcquire(`apikey:${key.id}`, 600, 60_000))) {
       throw new HttpException('API key rate limit exceeded', HttpStatus.TOO_MANY_REQUESTS);
     }
     req.apiKey = key;
     req.organizationId = key.organizationId;
     req.authType = 'API_KEY';
-    // Fire-and-forget usage bookkeeping.
     void this.prisma.apiKey
       .update({
         where: { id: key.id },
@@ -181,7 +196,7 @@ export class AuthGuard implements CanActivate {
       .catch(() => undefined);
   }
 
-  private async authenticateUser(req: any): Promise<void> {
+  private async authenticateUser(req: any, context: ExecutionContext): Promise<void> {
     const token = this.bearer(req);
     if (!token) throw new UnauthorizedException('Authentication required');
     let payload: { sub: string; email: string; role: UserRole };
@@ -196,28 +211,103 @@ export class AuthGuard implements CanActivate {
     req.authType = 'USER';
 
     const headerOrg = req.headers['x-organization-id'];
+    const selfAuth = this.reflector.getAllAndOverride<boolean>(SELF_AUTH_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    const organizationOptional = this.reflector.getAllAndOverride<boolean>(
+      ORGANIZATION_OPTIONAL_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if ((selfAuth || organizationOptional) && !headerOrg) {
+      return;
+    }
+
+    const requiredGlobalRoles = this.reflector.getAllAndOverride<UserRole[]>(ROLES_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    const isSuperAdminRoute =
+      user.role === UserRole.SUPER_ADMIN && requiredGlobalRoles?.includes(UserRole.SUPER_ADMIN);
     const memberships = await this.prisma.membership.findMany({
       where: { userId: user.id },
       include: { organization: true },
     });
-    if (typeof headerOrg === 'string' && headerOrg) {
-      const m = memberships.find((x) => x.organizationId === headerOrg);
-      if (!m && user.role !== UserRole.SUPER_ADMIN) {
-        throw new ForbiddenException('Not a member of the requested organization');
+
+    if (headerOrg) {
+      const membership = memberships.find((x) => x.organizationId === headerOrg);
+      if (!membership) {
+        if (!isSuperAdminRoute && user.role !== UserRole.SUPER_ADMIN) {
+          throw new ForbiddenException('Not a member of the requested organization');
+        }
+        const organization = await this.prisma.organization.findUnique({
+          where: { id: headerOrg },
+          select: { isActive: true },
+        });
+        if (!organization?.isActive) {
+          throw new ForbiddenException('Organization is not active');
+        }
+        req.organizationId = headerOrg;
+        return;
       }
-      req.organizationId = headerOrg;
-      req.membershipRole = m?.role;
+      if (!membership.organization.isActive) {
+        throw new ForbiddenException('Organization is not active');
+      }
+      req.organizationId = membership.organizationId;
+      req.membershipRole = membership.role;
+      return;
+    }
+
+    // Super Admin routes do not require a customer membership. Customer routes
+    // still require an explicit, active organization membership.
+    if (isSuperAdminRoute) {
+      if (memberships.length === 1 && memberships[0].organization.isActive) {
+        req.organizationId = memberships[0].organizationId;
+        req.membershipRole = memberships[0].role;
+      }
       return;
     }
     if (memberships.length === 1) {
+      if (!memberships[0].organization.isActive) {
+        throw new ForbiddenException('Organization is not active');
+      }
       req.organizationId = memberships[0].organizationId;
       req.membershipRole = memberships[0].role;
-    } else if (memberships.length === 0 && user.role !== UserRole.SUPER_ADMIN) {
+    } else if (memberships.length === 0) {
       throw new ForbiddenException('User has no organization membership');
-    } else if (memberships.length > 1) {
+    } else {
       throw new ForbiddenException(
         'Organization context required: send x-organization-id header',
       );
+    }
+  }
+
+  private enforceMembershipPolicy(context: ExecutionContext, req: any): void {
+    if (req.authType !== 'USER') return;
+    const required = this.reflector.getAllAndOverride<MembershipRole[] | undefined>(
+      MEMBERSHIP_ROLES_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    const isSuperAdmin = req.user?.role === UserRole.SUPER_ADMIN;
+    if (required && !isSuperAdmin) {
+      if (!req.membershipRole || !required.includes(req.membershipRole)) {
+        throw new ForbiddenException('Insufficient organization membership/role');
+      }
+    }
+
+    const method = String(req.method ?? 'GET').toUpperCase();
+    const readOnly = ['GET', 'HEAD', 'OPTIONS'].includes(method);
+    const path = String(req.path ?? req.originalUrl ?? '').split('?')[0];
+    const readOnlySafeMutation =
+      path.startsWith('/v1/notifications/') && method === 'PATCH';
+    if (
+      !isSuperAdmin &&
+      req.membershipRole === 'VIEWER' &&
+      !readOnly &&
+      !readOnlySafeMutation &&
+      (required || req.organizationId)
+    ) {
+      throw new ForbiddenException('VIEWER membership is read-only');
     }
   }
 }

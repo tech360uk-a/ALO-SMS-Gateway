@@ -77,6 +77,13 @@ class SmsDispatcher(
         // UI actions and remote callers may hold stale snapshots. Never overwrite an already
         // claimed or ambiguous outcome with a preflight failure (or manufacture a PENDING log).
         val job = smsJobDao.getById(requestedJob.id) ?: return SmsJobStatus.UNKNOWN
+        val config = prefsStore.configFlow.first()
+        if (config.enrollmentStatus == com.example.gateway.security.EnrollmentStatus.PAUSED ||
+            config.enrollmentStatus == com.example.gateway.security.EnrollmentStatus.SUSPENDED ||
+            config.enrollmentStatus == com.example.gateway.security.EnrollmentStatus.REVOKED
+        ) {
+            return SmsJobStatus.FAILED
+        }
         val eligible = when (job.status) {
             SmsJobStatus.QUEUED.name, SmsJobStatus.ACCEPTED.name ->
                 job.scheduledAt == null || job.scheduledAt <= now
@@ -140,7 +147,6 @@ class SmsDispatcher(
             return SmsJobStatus.FAILED
         }
 
-        val config = prefsStore.configFlow.first()
         val sentLastMinute = smsJobDao.countDispatchedSince(now - 60_000L)
         val sentLastHour = smsJobDao.countDispatchedSince(now - 3_600_000L)
         if (sentLastMinute >= config.maxMessagesPerMinute || sentLastHour >= config.maxMessagesPerHour) {
@@ -178,6 +184,19 @@ class SmsDispatcher(
                 errorCode = "SIM_RATE_LIMIT", errorMessage = "Assigned SIM rate limit reached",
                 retryCount = job.retryCount, nextRetryAt = now + 60_000L)
             return SmsJobStatus.RATE_LIMITED
+        }
+        val sims = simConfigDao.getAllSync()
+        if (sims.isNotEmpty() && sims.none { it.isEnabled }) {
+            smsJobDao.updateLifecycleStatus(
+                id = job.id,
+                status = SmsJobStatus.FAILED.name,
+                errorCode = "SIM_UNAVAILABLE",
+                errorMessage = "No enabled SIM is available; dispatch remains blocked",
+                retryCount = job.retryCount,
+                nextRetryAt = null,
+                syncedToServer = false
+            )
+            return SmsJobStatus.FAILED
         }
         val smsManager = obtainSmsManager(resolvedSubId)
         if (smsManager == null) {
@@ -305,14 +324,14 @@ class SmsDispatcher(
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val base = context.getSystemService(SmsManager::class.java) ?: return null
             if (subscriptionId != null && subscriptionId > 0) {
-                runCatching { base.createForSubscriptionId(subscriptionId) }.getOrDefault(base)
+                // Never send on the default radio after a requested subscription fails.
+                runCatching { base.createForSubscriptionId(subscriptionId) }.getOrNull()
             } else {
                 base
             }
         } else {
             if (subscriptionId != null && subscriptionId > 0) {
-                runCatching { SmsManager.getSmsManagerForSubscriptionId(subscriptionId) }
-                    .getOrDefault(SmsManager.getDefault())
+                runCatching { SmsManager.getSmsManagerForSubscriptionId(subscriptionId) }.getOrNull()
             } else {
                 SmsManager.getDefault()
             }

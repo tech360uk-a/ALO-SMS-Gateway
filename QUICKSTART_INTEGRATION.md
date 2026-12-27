@@ -123,16 +123,30 @@ $sms = aloPost('/api/communication/v1/sms/send', [
 
 Every webhook request includes:
 - `x-alo-event`: e.g. `message.sent`, `message.delivered`, `message.failed`, `message.received`
-- `x-alo-signature`: `sha256=<hex>`
+- `x-alo-signature`: `sha256=<hex>` (signature version 2)
+- `x-alo-signature-version`: `2`
+- `x-alo-timestamp`: Unix seconds
 - `x-alo-attempt`: `1`–`3`
 
-Verify in Node.js:
+Verify in Node.js. Reject timestamps outside your allowed clock skew before
+comparing the signature:
 ```ts
 import crypto from 'node:crypto';
 
-export function verifyAloWebhook(rawBody: string, headerSig: string, secret: string): boolean {
-  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(headerSig));
+export function verifyAloWebhook(
+  rawBody: string,
+  headerSig: string,
+  timestamp: string,
+  secret: string,
+): boolean {
+  const expected = 'sha256=' + crypto
+    .createHmac('sha256', secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest('hex');
+  const actualBuffer = Buffer.from(headerSig);
+  const expectedBuffer = Buffer.from(expected);
+  return actualBuffer.length === expectedBuffer.length &&
+    crypto.timingSafeEqual(actualBuffer, expectedBuffer);
 }
 ```
 

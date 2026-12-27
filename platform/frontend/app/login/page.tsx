@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { apiGet, apiPost, setOrgId, setSession, type MeResponse } from '@/lib/api';
+import { apiGet, apiPost, removeLegacyStoredTokens, setOrgId, type MeResponse } from '@/lib/api';
 import { ErrorBox } from '@/lib/ui';
 
 export default function LoginPage() {
@@ -18,15 +18,15 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiPost<{ accessToken: string; refreshToken: string }>('/v1/auth/login', {
+      await apiPost<Record<string, unknown>>('/v1/auth/login', {
         email, password,
       });
-      setSession(res.accessToken, res.refreshToken);
+      removeLegacyStoredTokens();
       try {
         const me = await apiGet<MeResponse>('/v1/auth/me');
-        if (me.organizations?.length === 1) setOrgId(me.organizations[0].id);
+        if (me.organizations?.length === 1) await setOrgId(me.organizations[0].id);
       } catch {
-        // Dashboard resolves the sole organization server-side.
+        // Dashboard resolves the sole organization server-side when possible.
       }
       router.push('/dashboard');
     } catch (err) {

@@ -7,6 +7,7 @@ import com.example.gateway.data.remote.AloNetworkClient
 import com.example.gateway.data.repository.GatewayRepository
 import com.example.gateway.security.GatewayPreferencesStore
 import com.example.gateway.security.KeystoreCryptoManager
+import com.example.gateway.server.CentralDeliveryForwarder
 import com.example.gateway.server.LocalHttpGatewayServer
 import com.example.gateway.sms.PermissionManager
 import com.example.gateway.sms.SmsDispatcher
@@ -87,13 +88,16 @@ class AppContainer(context: Context) {
         webhookDao = database.webhookDao(),
         crypto = crypto
     )
+    val centralDeliveryForwarder: CentralDeliveryForwarder = CentralDeliveryForwarder(
+        prefsStore = prefsStore,
+        networkClient = networkClient
+    )
     val localHttpServer: LocalHttpGatewayServer = LocalHttpGatewayServer(
         database = database,
         prefsStore = prefsStore,
         crypto = crypto,
         telemetryCollector = telemetryCollector,
-        smsDispatcher = smsDispatcher,
-        zeroCostOtpRouter = zeroCostOtpRouter,
+        centralDeliveryForwarder = centralDeliveryForwarder,
         controlCenterHandler = controlCenterHttpHandler
     )
     val repository: GatewayRepository = GatewayRepository(

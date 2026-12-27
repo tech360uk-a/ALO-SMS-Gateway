@@ -206,7 +206,8 @@ class SmsGatewayService : Service() {
             dbWatcherJob = serviceScope.launch {
                 repo.pendingDispatchJobsFlow.collect { pendingJobs ->
                     val config = repo.configFlow.first()
-                    if (config.enrollmentStatus == EnrollmentStatus.SUSPENDED ||
+                    if (config.enrollmentStatus == EnrollmentStatus.PAUSED ||
+                        config.enrollmentStatus == EnrollmentStatus.SUSPENDED ||
                         config.enrollmentStatus == EnrollmentStatus.REVOKED
                     ) {
                         return@collect
@@ -240,7 +241,8 @@ class SmsGatewayService : Service() {
                     localServer.stop()
                 }
 
-                if (config.enrollmentStatus == EnrollmentStatus.SUSPENDED ||
+                if (config.enrollmentStatus == EnrollmentStatus.PAUSED ||
+                    config.enrollmentStatus == EnrollmentStatus.SUSPENDED ||
                     config.enrollmentStatus == EnrollmentStatus.REVOKED
                 ) {
                     updateNotification("Gateway halted", "Status: ${config.enrollmentStatus.label}")

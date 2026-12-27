@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Ip, Post } from '@nestjs/common';
-import { CurrentUser, Public } from '../common/auth';
+import { CurrentUser, Public, SelfAuth } from '../common/auth';
 import { AuthService } from './auth.service';
 import { LoginDto, RefreshDto, RegisterDto } from './auth.dto';
 
@@ -25,12 +25,14 @@ export class AuthController {
     return this.auth.refresh(dto.refreshToken);
   }
 
+  @SelfAuth()
   @Post('logout')
   async logout(@Body() dto: RefreshDto): Promise<{ ok: boolean }> {
     await this.auth.logout(dto.refreshToken);
     return { ok: true };
   }
 
+  @SelfAuth()
   @Get('me')
   me(@CurrentUser() user: { id: string }) {
     return this.auth.me(user.id);

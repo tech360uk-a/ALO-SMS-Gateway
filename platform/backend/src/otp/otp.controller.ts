@@ -1,6 +1,6 @@
 import { Body, Controller, Post } from '@nestjs/common';
 import {
-  ApiKeyScopes, CurrentOrganizationId, CurrentUser,
+  ApiKeyScopes, CurrentOrganizationId, CurrentUser, MembershipRoles,
 } from '../common/auth';
 import { OtpService } from './otp.service';
 
@@ -12,13 +12,14 @@ export class PublicOtpController {
   @Post('otp/send')
   send(
     @CurrentOrganizationId() orgId: string,
-    @Body() body: { to?: string; recipient?: string; channel?: string; length?: number; purpose?: string },
+    @Body() body: { to?: string; recipient?: string; channel?: string; length?: number; purpose?: string; idempotencyKey?: string },
   ) {
     return this.otp.send({
       organizationId: orgId,
       recipient: body.to ?? body.recipient ?? '',
       channel: body.channel,
       length: body.length,
+      idempotencyKey: body.idempotencyKey,
       actorType: 'API_KEY',
     });
   }
@@ -40,6 +41,7 @@ export class PublicOtpController {
 }
 
 @Controller('v1/otp')
+@MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')
 export class OtpController {
   constructor(private readonly otp: OtpService) {}
 
@@ -48,13 +50,14 @@ export class OtpController {
   send(
     @CurrentOrganizationId() orgId: string,
     @CurrentUser() user: { id: string } | undefined,
-    @Body() body: { to?: string; recipient?: string; channel?: string; length?: number },
+    @Body() body: { to?: string; recipient?: string; channel?: string; length?: number; idempotencyKey?: string },
   ) {
     return this.otp.send({
       organizationId: orgId,
       recipient: body.to ?? body.recipient ?? '',
       channel: body.channel,
       length: body.length,
+      idempotencyKey: body.idempotencyKey,
       actorType: user ? 'USER' : 'API_KEY',
       actorUserId: user?.id ?? null,
     });

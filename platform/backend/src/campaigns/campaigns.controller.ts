@@ -2,22 +2,24 @@ import {
   Body, Controller, Delete, Get, Param, Post, Query,
 } from '@nestjs/common';
 import {
-  ApiKeyScopes, CurrentOrganizationId, CurrentUser,
+  ApiKeyScopes, CurrentOrganizationId, CurrentUser, MembershipRoles,
 } from '../common/auth';
 import { CampaignsService } from './campaigns.service';
 
 type UserCtx = { id: string } | undefined;
 
 @Controller('v1')
+@MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')
 export class CampaignsController {
   constructor(private readonly campaigns: CampaignsService) {}
 
-  // Groups
+  @ApiKeyScopes('contacts:read')
   @Get('contact-groups')
   groups(@CurrentOrganizationId() orgId: string) {
     return this.campaigns.listGroups(orgId);
   }
 
+  @ApiKeyScopes('contacts:write')
   @Post('contact-groups')
   createGroup(
     @CurrentOrganizationId() orgId: string,
@@ -27,7 +29,7 @@ export class CampaignsController {
     return this.campaigns.createGroup(orgId, user?.id ?? null, body);
   }
 
-  // Contacts
+  @ApiKeyScopes('contacts:read')
   @Get('contacts')
   contacts(
     @CurrentOrganizationId() orgId: string,
@@ -49,7 +51,11 @@ export class CampaignsController {
   createContact(
     @CurrentOrganizationId() orgId: string,
     @CurrentUser() user: UserCtx,
-    @Body() body: { name?: string; phone: string; email?: string; groupId?: string | null; consentStatus?: string },
+    @Body() body: {
+      name?: string; phone: string; email?: string; groupId?: string | null; consentStatus?: string;
+      marketingConsentStatus?: string; whatsappOptIn?: boolean; marketingOptIn?: boolean;
+      smsFallbackAllowed?: boolean; preferredChannel?: 'WHATSAPP' | 'OWN_SIM' | 'PAID_SMS' | null;
+    },
   ) {
     return this.campaigns.createContact(orgId, user?.id ?? null, body);
   }
@@ -59,11 +65,12 @@ export class CampaignsController {
   importContacts(
     @CurrentOrganizationId() orgId: string,
     @CurrentUser() user: UserCtx,
-    @Body() body: { groupId?: string | null; contacts: Array<{ name?: string; phone: string; email?: string }> },
+    @Body() body: { groupId?: string | null; contacts: Array<{ name?: string; phone: string; email?: string; consentStatus?: string }> },
   ) {
     return this.campaigns.importContacts(orgId, user?.id ?? null, body);
   }
 
+  @ApiKeyScopes('contacts:write')
   @Delete('contacts/:id')
   deleteContact(
     @CurrentOrganizationId() orgId: string,
@@ -73,12 +80,13 @@ export class CampaignsController {
     return this.campaigns.deleteContact(orgId, user?.id ?? null, id);
   }
 
-  // Templates
+  @ApiKeyScopes('templates:read')
   @Get('templates')
   templates(@CurrentOrganizationId() orgId: string) {
     return this.campaigns.listTemplates(orgId);
   }
 
+  @ApiKeyScopes('templates:write')
   @Post('templates')
   createTemplate(
     @CurrentOrganizationId() orgId: string,
@@ -88,15 +96,13 @@ export class CampaignsController {
     return this.campaigns.createTemplate(orgId, user?.id ?? null, body);
   }
 
-  // Suppressions
+  @ApiKeyScopes('suppressions:read')
   @Get('suppressions')
-  suppressions(
-    @CurrentOrganizationId() orgId: string,
-    @Query('activeOnly') activeOnly?: string,
-  ) {
+  suppressions(@CurrentOrganizationId() orgId: string, @Query('activeOnly') activeOnly?: string) {
     return this.campaigns.listSuppressions(orgId, activeOnly !== 'false');
   }
 
+  @ApiKeyScopes('suppressions:write')
   @Post('suppressions')
   addSuppression(
     @CurrentOrganizationId() orgId: string,
@@ -106,6 +112,7 @@ export class CampaignsController {
     return this.campaigns.addSuppression(orgId, user?.id ?? null, body);
   }
 
+  @ApiKeyScopes('suppressions:write')
   @Delete('suppressions/:id')
   removeSuppression(
     @CurrentOrganizationId() orgId: string,
@@ -115,8 +122,7 @@ export class CampaignsController {
     return this.campaigns.removeSuppression(orgId, user?.id ?? null, id);
   }
 
-  // Campaigns
-  @ApiKeyScopes('campaigns:write')
+  @ApiKeyScopes('campaigns:read')
   @Get('campaigns')
   listCampaigns(@CurrentOrganizationId() orgId: string) {
     return this.campaigns.listCampaigns(orgId);
@@ -129,13 +135,13 @@ export class CampaignsController {
     @CurrentUser() user: UserCtx,
     @Body() body: {
       name: string; templateId?: string | null; groupId?: string | null;
-      body?: string | null; scheduledAt?: string | null;
+      body?: string | null; scheduledAt?: string | null; isMarketing?: boolean;
     },
   ) {
     return this.campaigns.createCampaign(orgId, user?.id ?? null, body);
   }
 
-  @ApiKeyScopes('campaigns:write')
+  @ApiKeyScopes('campaigns:read')
   @Get('campaigns/:id')
   getCampaign(@CurrentOrganizationId() orgId: string, @Param('id') id: string) {
     return this.campaigns.getCampaign(orgId, id);

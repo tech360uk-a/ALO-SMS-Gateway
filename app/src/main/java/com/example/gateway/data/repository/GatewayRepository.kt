@@ -132,7 +132,8 @@ class GatewayRepository(
     suspend fun enrollDevice(
         enrollmentToken: String,
         serverBaseUrl: String,
-        deviceName: String
+        deviceName: String,
+        recovery: Boolean = false
     ): OperationOutcome<String> {
         val cleanUrl = serverBaseUrl.trim().trimEnd('/')
         if (!cleanUrl.startsWith("https://")) {
@@ -158,13 +159,25 @@ class GatewayRepository(
                     manufacturer = Build.MANUFACTURER,
                     androidVersion = Build.VERSION.RELEASE ?: "14",
                     appVersion = BuildConfig.VERSION_NAME,
-                    sims = telemetryCollector.toDtoList(snapshot, simConfigs)
+                    sims = telemetryCollector.toDtoList(snapshot, simConfigs),
+                    recovery = recovery
                 )
             )
 
             val body = response.body()
             if (response.isSuccessful && body != null && body.ok && !body.deviceToken.isNullOrBlank()) {
                 val resolvedDeviceId = body.deviceId ?: deviceId
+                val expiry = body.tokenExpiresAt ?: 0L
+                val invalidEnrollment = resolvedDeviceId != deviceId ||
+                    body.organizationId.isNullOrBlank() ||
+                    body.deviceSecret.isNullOrBlank() ||
+                    expiry <= System.currentTimeMillis() ||
+                    (body.status != null && body.status.uppercase() != EnrollmentStatus.ACTIVE.name)
+                if (invalidEnrollment) {
+                    val reason = "Enrollment response is incomplete, mismatched, or expired; credentials were not saved."
+                    logAudit("ENROLLMENT", AuditSeverity.ERROR, "Enrollment response rejected", reason)
+                    return@runCatching OperationOutcome.Failure(reason, response.code())
+                }
                 prefsStore.saveEnrollmentCredentials(
                     deviceId = resolvedDeviceId,
                     organizationId = body.organizationId.orEmpty(),
@@ -360,6 +373,10 @@ class GatewayRepository(
 
     suspend fun sendHeartbeat(): OperationOutcome<Int> {
         val config = prefsStore.configFlow.first()
+        if (config.enrollmentStatus != EnrollmentStatus.ACTIVE) {
+            prefsStore.recordHeartbeatResult(false, "Device is not active: ${config.enrollmentStatus.label}")
+            return OperationOutcome.Failure("Device is not active: ${config.enrollmentStatus.label}")
+        }
         if (config.serverBaseUrl.isBlank()) {
             prefsStore.recordHeartbeatResult(false, "Backend URL not configured")
             return OperationOutcome.Failure("Backend URL not configured. Scan a pairing QR code or set your HTTPS gateway URL.")
@@ -444,6 +461,12 @@ class GatewayRepository(
 
     suspend fun pollAndProcessJobs(): OperationOutcome<Int> {
         val config = prefsStore.configFlow.first()
+        if (config.enrollmentStatus == EnrollmentStatus.PAUSED ||
+            config.enrollmentStatus == EnrollmentStatus.SUSPENDED ||
+            config.enrollmentStatus == EnrollmentStatus.REVOKED
+        ) {
+            return OperationOutcome.Failure("Gateway is ${config.enrollmentStatus.label}; dispatch and polling are blocked.")
+        }
         val token = prefsStore.getDecryptedDeviceToken()
         var fetchedCount = 0
 
@@ -460,27 +483,58 @@ class GatewayRepository(
                 if (pollRes.isSuccessful && pollBody != null && pollBody.ok) {
                     fetchedCount = pollBody.jobs.size
                     for (remote in pollBody.jobs) {
+                        val attemptId = remote.attemptId?.takeIf { it.isNotBlank() } ?: remote.jobId
+                        val messageId = remote.messageId?.takeIf { it.isNotBlank() } ?: remote.jobId
                         val segmentInfo = SmsSegmentCalculator.analyze(remote.message)
-                        val idempotency = remote.idempotencyKey?.takeIf { it.isNotBlank() } ?: "remote:${remote.jobId}"
-                        val job = SmsJobEntity(
-                            id = remote.jobId,
-                            remoteJobId = remote.jobId,
-                            idempotencyKey = idempotency,
-                            recipient = remote.to,
-                            body = remote.message,
-                            simSubscriptionId = remote.subscriptionId,
-                            simSlotIndex = remote.simSlot,
-                            segmentCount = segmentInfo.segmentCount.coerceAtLeast(1),
-                            isUnicode = segmentInfo.isUnicode,
-                            priority = remote.priority ?: 5,
-                            status = SmsJobStatus.ACCEPTED.name,
-                            maxRetries = remote.maxRetries ?: 3,
-                            scheduledAt = remote.scheduledAt,
-                            campaignId = remote.campaignId
-                        )
-                        val inserted = database.smsJobDao().insertIfAbsent(job)
-                        if (inserted != -1L) {
-                            syncJobStatusIfRemote(job.id)
+                        val idempotency = remote.idempotencyKey?.takeIf { it.isNotBlank() } ?: "remote:$attemptId"
+                        val byMessage = database.smsJobDao().getById(messageId)
+                        val byAttempt = database.smsJobDao().getByRemoteJobId(attemptId)
+                        if (byMessage != null && byAttempt != null && byMessage.id != byAttempt.id) {
+                            // Conflicting rows are left for manual review; never
+                            // merge two deliveries or overwrite an active job.
+                            continue
+                        }
+                        val existing = (byMessage ?: byAttempt)?.takeIf {
+                            it.direction == "REMOTE" || !it.remoteJobId.isNullOrBlank()
+                        }
+                        if (existing == null) {
+                            if (byMessage != null || byAttempt != null) continue
+                            val job = SmsJobEntity(
+                                id = messageId,
+                                remoteJobId = attemptId,
+                                idempotencyKey = idempotency,
+                                recipient = remote.to,
+                                body = remote.message,
+                                simSubscriptionId = remote.subscriptionId,
+                                simSlotIndex = remote.simSlot,
+                                segmentCount = segmentInfo.segmentCount.coerceAtLeast(1),
+                                isUnicode = segmentInfo.isUnicode,
+                                priority = remote.priority ?: 5,
+                                status = SmsJobStatus.ACCEPTED.name,
+                                maxRetries = remote.maxRetries ?: 3,
+                                scheduledAt = remote.scheduledAt,
+                                campaignId = remote.campaignId,
+                                direction = "REMOTE"
+                            )
+                            val inserted = database.smsJobDao().insertIfAbsent(job)
+                            if (inserted != -1L) syncJobStatusIfRemote(job.id)
+                        } else if (existing.remoteJobId != attemptId &&
+                            existing.status in setOf(SmsJobStatus.QUEUED.name, SmsJobStatus.ACCEPTED.name)
+                        ) {
+                            database.smsJobDao().updateRemoteCorrelation(
+                                id = existing.id,
+                                remoteJobId = attemptId,
+                                idempotencyKey = idempotency,
+                                recipient = remote.to,
+                                body = remote.message,
+                                segmentCount = segmentInfo.segmentCount.coerceAtLeast(1),
+                                isUnicode = segmentInfo.isUnicode,
+                                simSubscriptionId = remote.subscriptionId,
+                                simSlotIndex = remote.simSlot,
+                                priority = remote.priority ?: 5,
+                                scheduledAt = remote.scheduledAt,
+                                campaignId = remote.campaignId,
+                            )
                         }
                     }
                     if (fetchedCount > 0) {
@@ -507,6 +561,13 @@ class GatewayRepository(
      * dispatching due QUEUED/ACCEPTED tasks via SmsManager and reporting status back to ALO CRM.
      */
     suspend fun dispatchPendingFromDatabaseLocked(): Int {
+        val config = prefsStore.configFlow.first()
+        if (config.enrollmentStatus == EnrollmentStatus.PAUSED ||
+            config.enrollmentStatus == EnrollmentStatus.SUSPENDED ||
+            config.enrollmentStatus == EnrollmentStatus.REVOKED
+        ) {
+            return 0
+        }
         // See SmsDispatcher.dispatchJob: startup recovery precedes first dispatch.
         startupRecoveryGate?.await()
         return dispatchMutex.withLock {
@@ -517,6 +578,7 @@ class GatewayRepository(
 
         var dispatched = 0
         for (job in (pending + retries).distinctBy { it.id }) {
+            if (job.direction == "REMOTE" && !remoteJobEligibleForDispatch(job)) continue
             val status = smsDispatcher.dispatchJob(job)
             if (status == SmsJobStatus.SUBMITTED) {
                 dispatched++
@@ -808,6 +870,44 @@ class GatewayRepository(
         } else {
             OperationOutcome.Failure(updated.errorMessage ?: "Dispatch status: ${resultStatus.displayLabel}")
         }
+    }
+
+    /**
+     * Recheck server-owned state immediately before a remote job reaches
+     * SmsManager. Local-only tasks do not use this network gate. A transient
+     * network failure skips this dispatch cycle; it never authorizes a send.
+     */
+    private suspend fun remoteJobEligibleForDispatch(job: SmsJobEntity): Boolean {
+        val config = prefsStore.configFlow.first()
+        val token = prefsStore.getDecryptedDeviceToken()
+        if (token.isBlank()) return false
+        val expectedRemoteId = job.remoteJobId ?: job.id
+        val response = try {
+            networkClient.apiFor(config.serverBaseUrl).getJobStatus(
+                jobId = expectedRemoteId,
+                bearerToken = "Bearer $token",
+                deviceId = config.deviceId,
+                requestId = UUID.randomUUID().toString()
+            )
+        } catch (_: Exception) {
+            return false
+        }
+        val remote = response.body()
+        val missingSmartAttempt = (remote?.deliveryChannel == "OWN_SIM" ||
+            remote?.deliveryChannel == "PAID_SMS") && remote?.attemptId.isNullOrBlank()
+        val attemptMismatch = remote?.attemptId?.let { it != expectedRemoteId } == true
+        val ineligible = !response.isSuccessful || remote == null || !remote.ok ||
+            remote.deliveryBlocked || remote.deliveryChannel == "WHATSAPP" || missingSmartAttempt ||
+            attemptMismatch || remote.status in setOf("DELIVERED", "FAILED", "UNKNOWN", "CANCELLED")
+        if (ineligible) {
+            database.smsJobDao().markRemoteCancelled(
+                job.id,
+                "REMOTE_DELIVERY_INELIGIBLE",
+                "Server cancelled, completed, or could not authorize this remote job; not dispatched."
+            )
+            return false
+        }
+        return true
     }
 
     suspend fun syncJobStatusIfRemote(jobId: String) {
