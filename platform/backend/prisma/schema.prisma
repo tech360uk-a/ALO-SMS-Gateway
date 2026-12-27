@@ -114,6 +114,46 @@ enum EmailStatus {
   FAILED
 }
 
+enum DeliveryChannel {
+  WHATSAPP
+  SIM_GATEWAY
+  PAID_SMS
+  EMAIL
+}
+
+enum MessageCategory {
+  OTP
+  AUTHENTICATION
+  TRANSACTIONAL
+  ORDER_UPDATE
+  SUPPORT
+  CRM
+  REMINDER
+  MARKETING
+}
+
+enum DeliveryAttemptStatus {
+  PENDING
+  ACCEPTED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  UNKNOWN
+  CANCELLED
+  EXPIRED
+  SKIPPED
+}
+
+enum FallbackPolicy {
+  WHATSAPP_ONLY
+  WHATSAPP_THEN_SIM
+  WHATSAPP_THEN_PAID_SMS
+  WHATSAPP_THEN_SIM_THEN_PAID_SMS
+  SIM_ONLY
+  SIM_THEN_PAID_SMS
+}
+
 model Plan {
   id                String         @id @default(cuid())
   name              String         @unique
@@ -496,6 +536,7 @@ model OtpChallenge {
 
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, recipient, createdAt])
+  @@index([smartDeliveryId])
 }
 
 model EmailMessage {
@@ -531,10 +572,125 @@ model SmtpSettings {
 }
 
 model IntegrationSettings {
-  id                String   @id @default("singleton")
-  whatsappBridgeUrl String?
-  whatsappApiKeyEnc String?
-  updatedAt         DateTime @updatedAt
+  id                          String   @id @default("singleton")
+  whatsappBridgeUrl           String?
+  whatsappApiKeyEnc           String?
+  // Official Meta WhatsApp Business Platform / Cloud API (secrets AES-256-GCM encrypted)
+  whatsappPhoneNumberId       String?
+  whatsappBusinessAccountId   String?
+  whatsappGraphApiVersion     String   @default("v21.0")
+  whatsappAccessTokenEnc      String?
+  whatsappAppSecretEnc        String?
+  whatsappWebhookVerifyTokenEnc String?
+  whatsappAuthTemplateName    String?
+  whatsappAuthTemplateLang    String   @default("en_US")
+  // Optional Paid SMS fallback provider (secrets AES-256-GCM encrypted)
+  paidSmsEnabled              Boolean  @default(false)
+  paidSmsProviderUrl          String?
+  paidSmsApiKeyEnc            String?
+  paidSmsSenderId             String?
+  updatedAt                   DateTime @updatedAt
+}
+
+model ChannelPolicy {
+  id                          String         @id @default(cuid())
+  organizationId              String         @unique
+  priorityOrder               String[]       @default(["WHATSAPP", "SIM_GATEWAY", "PAID_SMS"])
+  fallbackPolicy              FallbackPolicy @default(WHATSAPP_THEN_SIM)
+  whatsappEnabled             Boolean        @default(true)
+  ownSimFallbackEnabled       Boolean        @default(true)
+  paidSmsFallbackEnabled      Boolean        @default(false)
+  whatsappFallbackTimeoutSec  Int            @default(45)
+  maxDeliveryAttempts         Int            @default(3)
+  reconcileBeforeFallback     Boolean        @default(true)
+  requireMarketingOptIn       Boolean        @default(true)
+  paidSmsCostMicroUsd         Int            @default(35000) // $0.035 per segment
+  whatsappAuthCostMicroUsd    Int            @default(15000) // $0.015 per OTP
+  whatsappUtilityCostMicroUsd Int            @default(8000)  // $0.008 per message
+  whatsappMarketingCostMicroUsd Int          @default(30000) // $0.030 per message
+  simGatewayCostMicroUsd      Int            @default(0)
+  currency                    String         @default("USD")
+  updatedByUserId             String?
+  createdAt                   DateTime       @default(now())
+  updatedAt                   DateTime       @updatedAt
+  organization                Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model SmartDelivery {
+  id                    String                @id @default(cuid())
+  organizationId        String
+  idempotencyKey        String
+  category              MessageCategory       @default(TRANSACTIONAL)
+  recipient             String                // E.164 phone
+  contactId             String?
+  campaignId            String?
+  messageId             String?               // linked SIM Message row when dispatched to SIM
+  otpChallengeId        String?
+  templateName          String?
+  templateLanguage      String?
+  bodyPreview           String?               // NEVER stores plaintext OTP codes
+  currentChannel        DeliveryChannel?
+  finalChannel          DeliveryChannel?
+  status                DeliveryAttemptStatus @default(PENDING)
+  claimVersion          Int                   @default(0) // CAS lock for worker deduplication
+  claimedByWorker       String?
+  claimedAt             DateTime?
+  fallbackReason        String?
+  fallbackDeadlineAt    DateTime?
+  reconciliationRequired Boolean              @default(false)
+  reconciledAt          DateTime?
+  paidSmsBlockedReason  String?
+  cancelledFallbackJobs Int                   @default(0)
+  estimatedCostMicroUsd Int                   @default(0)
+  avoidedSmsCostMicroUsd Int                  @default(0)
+  segmentCount          Int                   @default(1)
+  providerMessageId     String?               @unique
+  providerErrorCode     String?
+  providerErrorMessage  String?
+  expiresAt             DateTime?
+  acceptedAt            DateTime?
+  sentAt                DateTime?
+  deliveredAt           DateTime?
+  failedAt              DateTime?
+  completedAt           DateTime?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  organization          Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contact               Contact?              @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  attempts              DeliveryAttempt[]
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, status])
+  @@index([organizationId, finalChannel])
+  @@index([organizationId, recipient])
+  @@index([organizationId, category])
+  @@index([campaignId])
+}
+
+model DeliveryAttempt {
+  id                String                @id @default(cuid())
+  smartDeliveryId   String
+  organizationId    String
+  channel           DeliveryChannel
+  attemptNumber     Int
+  status            DeliveryAttemptStatus
+  providerMessageId String?
+  idempotencyKey    String?
+  fallbackReason    String?
+  costMicroUsd      Int                   @default(0)
+  errorCode         String?
+  errorMessage      String?
+  metadata          Json?
+  requestedAt       DateTime              @default(now())
+  acceptedAt        DateTime?
+  deliveredAt       DateTime?
+  failedAt          DateTime?
+  cancelledAt       DateTime?
+  smartDelivery     SmartDelivery         @relation(fields: [smartDeliveryId], references: [id], onDelete: Cascade)
+
+  @@index([smartDeliveryId, attemptNumber])
+  @@index([organizationId, channel, requestedAt])
 }
 
 // Official WhatsApp Cloud API configuration. Credentials are vault-encrypted

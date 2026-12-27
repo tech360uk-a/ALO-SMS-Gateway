@@ -6,6 +6,7 @@ import IORedis from 'ioredis';
 import { AppModule } from './app.module';
 import {
   QUEUE_EMAIL_SEND,
+  QUEUE_SMART_DELIVERY_FALLBACK,
   QUEUE_SMS_ASSIGN,
   QUEUE_WEBHOOK_DELIVERY,
 } from './queues/queues.service';
@@ -74,7 +75,16 @@ async function bootstrap(): Promise<void> {
     { connection },
   );
 
-  for (const [name, w] of Object.entries({ assignWorker, webhookWorker, emailWorker })) {
+  const smartFallbackWorker = new Worker(
+    QUEUE_SMART_DELIVERY_FALLBACK,
+    async (job) => {
+      const { smartDeliveryId } = job.data as { smartDeliveryId: string };
+      await smartRouter.processFallbackJob(smartDeliveryId, `worker-${process.pid}`);
+    },
+    { connection },
+  );
+
+  for (const [name, w] of Object.entries({ assignWorker, webhookWorker, emailWorker, smartFallbackWorker })) {
     w.on('failed', (job, err) => {
       logger.warn(`${name} job ${job?.id ?? '?'} failed: ${err.message}`);
     });
@@ -103,6 +113,7 @@ async function bootstrap(): Promise<void> {
       assignWorker.close(),
       webhookWorker.close(),
       emailWorker.close(),
+      smartFallbackWorker.close(),
       connection.quit(),
       ctx.close(),
     ]);
@@ -110,7 +121,7 @@ async function bootstrap(): Promise<void> {
   };
   process.on('SIGTERM', () => void shutdown());
   process.on('SIGINT', () => void shutdown());
-  logger.log('Worker started: sms-assign, webhook-delivery, email-send, campaign tick (30s)');
+  logger.log('Worker started: sms-assign, webhook-delivery, email-send, smart-delivery-fallback, campaign tick (30s)');
 }
 
 void bootstrap();
