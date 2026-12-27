@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { apiGet, apiPost, removeLegacyStoredTokens, setOrgId, type MeResponse } from '@/lib/api';
 import { ErrorBox } from '@/lib/ui';
+import { AloBrandMark } from '@/components/AloBrandMark';
+import { AloThemeToggle } from '@/components/AloThemeToggle';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -39,8 +41,12 @@ export default function LoginPage() {
   return (
     <div className="center-wrap">
       <form className="card auth-card" onSubmit={onSubmit}>
-        <h2>ALO Gateway</h2>
-        <p className="muted">Sign in to your organization workspace.</p>
+        <div className="auth-header">
+          <AloBrandMark productName="Gateway" />
+          <AloThemeToggle />
+        </div>
+        <h2>Sign in</h2>
+        <p className="muted">Access your ALO Labs organization workspace.</p>
         <ErrorBox error={error} />
         <label htmlFor="email">Email</label>
         <input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />

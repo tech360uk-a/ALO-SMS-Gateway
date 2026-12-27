@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { apiPost, removeLegacyStoredTokens, setOrgId } from '@/lib/api';
 import { ErrorBox } from '@/lib/ui';
+import { AloBrandMark } from '@/components/AloBrandMark';
+import { AloThemeToggle } from '@/components/AloThemeToggle';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -36,6 +38,10 @@ export default function RegisterPage() {
   return (
     <div className="center-wrap">
       <form className="card auth-card" onSubmit={onSubmit}>
+        <div className="auth-header">
+          <AloBrandMark productName="Gateway" />
+          <AloThemeToggle />
+        </div>
         <h2>Create your workspace</h2>
         <p className="muted">Registration creates your user account and a personal organization on the FREE plan.</p>
         <ErrorBox error={error} />

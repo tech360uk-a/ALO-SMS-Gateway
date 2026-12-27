@@ -97,10 +97,45 @@ export class OrganizationsService {
   }
 
   async rename(userId: string, orgId: string, name: string, isSuperAdmin: boolean) {
+    return this.updateOrganization(userId, orgId, { name }, isSuperAdmin);
+  }
+
+  async updateOrganization(
+    userId: string,
+    orgId: string,
+    input: { name?: string; lowBatteryThreshold?: number },
+    isSuperAdmin: boolean,
+  ) {
     await this.assertMembership(userId, orgId, 'ADMIN', isSuperAdmin);
-    const clean = name.trim();
-    if (!clean) throw new BadRequestException('Organization name is required');
-    return this.prisma.organization.update({ where: { id: orgId }, data: { name: clean } });
+    const data: { name?: string; lowBatteryThreshold?: number } = {};
+    if (input.name !== undefined) {
+      const clean = input.name.trim();
+      if (!clean) throw new BadRequestException('Organization name is required');
+      data.name = clean;
+    }
+    if (input.lowBatteryThreshold !== undefined) {
+      const threshold = Number(input.lowBatteryThreshold);
+      if (!Number.isInteger(threshold) || threshold < 5 || threshold > 50) {
+        throw new BadRequestException('lowBatteryThreshold must be an integer between 5 and 50');
+      }
+      data.lowBatteryThreshold = threshold;
+    }
+    if (Object.keys(data).length === 0) {
+      throw new BadRequestException('No updatable fields provided');
+    }
+    const updated = await this.prisma.organization.update({ where: { id: orgId }, data });
+    if (data.lowBatteryThreshold !== undefined) {
+      await this.audit.record({
+        organizationId: orgId,
+        userId,
+        actorType: 'USER',
+        action: 'organization.preferences.update',
+        entityType: 'Organization',
+        entityId: orgId,
+        detail: `lowBatteryThreshold=${data.lowBatteryThreshold}`,
+      });
+    }
+    return updated;
   }
 
   async listMembers(userId: string, orgId: string, isSuperAdmin: boolean) {

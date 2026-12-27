@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { useMe } from '@/lib/ui';
+import { AloBrandMark } from '@/components/AloBrandMark';
+import { AloThemeToggle } from '@/components/AloThemeToggle';
 
 const NAV = [
   { href: '/admin', label: 'Overview' },
@@ -34,18 +36,32 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div className="layout">
-      <aside className="sidebar">
-        <h1>Super Admin</h1>
-        {NAV.map((item) => (
-          <Link key={item.href} href={item.href} className={pathname === item.href ? 'active' : undefined}>
-            {item.label}
-          </Link>
-        ))}
+      <a href="#main-content" className="alo-skip-link">Skip to main content</a>
+      <aside className="sidebar" aria-label="Super Admin navigation">
+        <div className="sidebar-brand">
+          <AloBrandMark productName="Admin" />
+        </div>
+        {NAV.map((item) => {
+          const isActive = pathname === item.href;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={isActive ? 'active' : undefined}
+              aria-current={isActive ? 'page' : undefined}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
         <Link href="/dashboard">← Customer portal</Link>
         <div className="spacer" />
-        <span className="muted">{me.email}</span>
+        <div className="sidebar-footer">
+          <AloThemeToggle />
+          <span className="muted" style={{ wordBreak: 'break-all' }}>{me.email}</span>
+        </div>
       </aside>
-      <main className="main">{children}</main>
+      <main id="main-content" className="main">{children}</main>
     </div>
   );
 }

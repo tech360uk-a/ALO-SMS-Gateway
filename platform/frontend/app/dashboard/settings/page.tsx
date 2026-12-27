@@ -8,6 +8,7 @@ export default function SettingsPage() {
   const { me } = useMe();
   const orgId = getOrgId() ?? me?.organizations?.[0]?.id ?? '';
   const [orgName, setOrgName] = useState('');
+  const [lowBatteryThreshold, setLowBatteryThreshold] = useState(20);
   const [members, setMembers] = useState<any[]>([]);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('MEMBER');
@@ -22,6 +23,11 @@ export default function SettingsPage() {
         apiGet<any[]>(`/v1/organizations/${orgId}/members`),
       ]);
       setOrgName(org.name ?? '');
+      setLowBatteryThreshold(
+        typeof org.lowBatteryThreshold === 'number'
+          ? Math.min(50, Math.max(5, Math.round(org.lowBatteryThreshold)))
+          : 20,
+      );
       setMembers(mem);
       setError(null);
     } catch (err) {
@@ -39,6 +45,25 @@ export default function SettingsPage() {
       setSuccess('Organization renamed.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed');
+    }
+  }
+
+  async function saveBatteryPreferences(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null); setSuccess(null);
+    const parsed = Math.round(Number(lowBatteryThreshold));
+    if (!Number.isInteger(parsed) || parsed < 5 || parsed > 50) {
+      setError('Low battery warning threshold must be between 5% and 50%.');
+      return;
+    }
+    try {
+      const updated = await apiPatch<any>(`/v1/organizations/${orgId}`, {
+        lowBatteryThreshold: parsed,
+      });
+      setLowBatteryThreshold(updated?.lowBatteryThreshold ?? parsed);
+      setSuccess(`Low battery warning threshold saved (${parsed}%).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save preferences');
     }
   }
 
@@ -76,6 +101,42 @@ export default function SettingsPage() {
         <label htmlFor="orgname">Name</label>
         <input id="orgname" required value={orgName} onChange={(e) => setOrgName(e.target.value)} />
         <div style={{ marginTop: 12 }}><button type="submit">Save</button></div>
+      </form>
+
+      <form className="card" onSubmit={saveBatteryPreferences}>
+        <h3>Device alert preferences</h3>
+        <p className="muted">
+          Connected gateway devices running on battery below this threshold are flagged with a Low Battery warning on the dashboard overview.
+        </p>
+        <label htmlFor="lowbattery">Low battery warning threshold (%)</label>
+        <div className="row" style={{ gap: 12, marginTop: 6 }}>
+          <input
+            id="lowbattery-range"
+            type="range"
+            min={5}
+            max={50}
+            step={1}
+            value={lowBatteryThreshold}
+            aria-label="Low battery warning threshold slider"
+            onChange={(e) => setLowBatteryThreshold(Number(e.target.value))}
+            style={{ flex: 1, padding: 0 }}
+          />
+          <input
+            id="lowbattery"
+            type="number"
+            min={5}
+            max={50}
+            step={1}
+            required
+            value={lowBatteryThreshold}
+            onChange={(e) => setLowBatteryThreshold(Number(e.target.value))}
+            style={{ width: 92 }}
+          />
+        </div>
+        <div className="muted" style={{ marginTop: 6 }}>
+          Valid range: 5% – 50% (current: <strong className="tabular-nums">{lowBatteryThreshold}%</strong>)
+        </div>
+        <div style={{ marginTop: 12 }}><button type="submit">Save threshold</button></div>
       </form>
 
       <form className="card" onSubmit={addMember}>

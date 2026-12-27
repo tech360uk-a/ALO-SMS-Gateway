@@ -4,10 +4,12 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiGet } from '@/lib/api';
 import { AnimatedNumber, ErrorBox, formatTime } from '@/lib/ui';
+import { downloadCsv } from '@/lib/csv';
 
 interface Usage {
   smsCount: number; emailCount: number; otpCount: number; apiRequests: number;
   monthlyQuotaRemaining: number; monthlyQuota: number; plan: string;
+  lowBatteryThreshold?: number;
 }
 
 const PIPELINE_STAGES: Array<{
@@ -51,6 +53,10 @@ export default function OverviewPage() {
   for (const row of stats) byStatus.set(row.status, row._count?._all ?? 0);
   const totalPipeline = PIPELINE_STAGES.reduce((sum, stage) => sum + (byStatus.get(stage.key) ?? 0), 0);
   const online = devices.filter((d) => d.status === 'ACTIVE').length;
+  const lowBatteryThreshold =
+    typeof usage?.lowBatteryThreshold === 'number'
+      ? Math.min(50, Math.max(5, Math.round(usage.lowBatteryThreshold)))
+      : 20;
   const reportingDevices = devices.filter((d) => typeof d.batteryPercent === 'number');
   const fleetAvgBattery = reportingDevices.length
     ? Math.round(
@@ -59,9 +65,48 @@ export default function OverviewPage() {
     : null;
   const chargingCount = reportingDevices.filter((d) => d.isCharging === true).length;
   const lowBatteryCount = reportingDevices.filter(
-    (d) => d.isCharging !== true && d.batteryPercent < 20,
+    (d) => d.isCharging !== true && d.batteryPercent < lowBatteryThreshold,
   ).length;
   const awaitingTelemetryCount = devices.length - reportingDevices.length;
+
+  function exportBatteryTelemetryCsv() {
+    const exportedAt = new Date().toISOString();
+    const headers = [
+      'Device ID',
+      'Device Name',
+      'Status',
+      'Battery %',
+      'Charging',
+      'Low Battery Warning',
+      'Warning Threshold %',
+      'Network Type',
+      'Signal dBm',
+      'Queue Depth',
+      'Last Heartbeat',
+      'Exported At',
+    ];
+    const rows = devices.map((device) => {
+      const hasBattery = typeof device.batteryPercent === 'number';
+      const isCharging = device.isCharging === true;
+      const isLow = hasBattery && !isCharging && device.batteryPercent < lowBatteryThreshold;
+      return [
+        device.id ?? '',
+        device.name ?? '',
+        device.status ?? '',
+        hasBattery ? device.batteryPercent : '',
+        hasBattery ? (isCharging ? 'Yes' : 'No') : '',
+        hasBattery ? (isLow ? 'Yes' : 'No') : 'No Telemetry',
+        lowBatteryThreshold,
+        device.networkType ?? '',
+        device.signalDbm ?? '',
+        device.queueDepth ?? '',
+        device.lastHeartbeatAt ?? '',
+        exportedAt,
+      ];
+    });
+    const stamp = exportedAt.slice(0, 10);
+    downloadCsv(`alo-battery-telemetry-${stamp}.csv`, headers, rows);
+  }
 
   return (
     <>
@@ -131,12 +176,24 @@ export default function OverviewPage() {
       <div className="card">
         <div className="pipeline-header">
           <h3 style={{ margin: 0 }}>Battery &amp; charging monitor</h3>
-          <div className="pipeline-total">
-            Reporting devices: <strong><AnimatedNumber value={reportingDevices.length} /> / <AnimatedNumber value={devices.length} /></strong>
+          <div className="row" style={{ gap: 10 }}>
+            <div className="pipeline-total">
+              Reporting: <strong><AnimatedNumber value={reportingDevices.length} /> / <AnimatedNumber value={devices.length} /></strong>
+            </div>
+            <button
+              type="button"
+              className="secondary"
+              onClick={exportBatteryTelemetryCsv}
+              disabled={devices.length === 0}
+            >
+              Export CSV
+            </button>
           </div>
         </div>
         <p className="muted" style={{ marginTop: 6 }}>
-          Live battery level, charging state, and last heartbeat telemetry reported by each Android gateway device.
+          Live battery level, charging state, and last heartbeat telemetry reported by each Android gateway device.{' '}
+          Low warning threshold: <strong>{lowBatteryThreshold}%</strong>{' '}
+          (<Link href="/dashboard/settings">configure</Link>).
         </p>
 
         <div className="battery-summary-grid">
@@ -153,7 +210,7 @@ export default function OverviewPage() {
             </div>
           </div>
           <div className="battery-summary-tile">
-            <div className="muted">Low (&lt;20%)</div>
+            <div className="muted">Low (&lt;{lowBatteryThreshold}%)</div>
             <div
               className="battery-summary-value"
               style={{ color: lowBatteryCount > 0 ? 'var(--danger)' : 'var(--text)' }}
@@ -182,29 +239,31 @@ export default function OverviewPage() {
               const hasBattery = typeof device.batteryPercent === 'number';
               const percent = hasBattery ? Math.min(100, Math.max(0, device.batteryPercent)) : 0;
               const isCharging = device.isCharging === true;
+              const isLow = hasBattery && !isCharging && percent < lowBatteryThreshold;
+              const warnBand = Math.min(90, Math.max(lowBatteryThreshold + 20, 50));
               const tone = !hasBattery
                 ? 'muted'
                 : isCharging
                   ? 'ok'
-                  : percent < 20
+                  : isLow
                     ? 'bad'
-                    : percent < 50
+                    : percent < warnBand
                       ? 'warn'
                       : 'ok';
               const badgeCls = !hasBattery
                 ? 'warn'
                 : isCharging
                   ? 'ok'
-                  : percent < 20
+                  : isLow
                     ? 'bad'
-                    : percent < 50
+                    : percent < warnBand
                       ? 'warn'
                       : 'ok';
               const statusText = !hasBattery
                 ? 'No Telemetry'
                 : isCharging
                   ? 'Charging'
-                  : percent < 20
+                  : isLow
                     ? 'Low Battery'
                     : 'On Battery';
 

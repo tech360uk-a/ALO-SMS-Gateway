@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
@@ -30,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -37,9 +39,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -85,6 +89,7 @@ fun SecurityScreen(
     onOpenInstallPermission: () -> Unit = {},
     onInstallUpdate: (AppReleaseInfo, String) -> Unit = { _, _ -> },
     onSaveUpdateSettings: (autoCheck: Boolean, customUrl: String) -> Unit = { _, _ -> },
+    onSaveLowBatteryThreshold: (percent: Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val config = state.config
@@ -98,6 +103,9 @@ fun SecurityScreen(
     var maxPerMinute by rememberSaveable(config.maxMessagesPerMinute) { mutableStateOf(config.maxMessagesPerMinute.toString()) }
     var maxPerHour by rememberSaveable(config.maxMessagesPerHour) { mutableStateOf(config.maxMessagesPerHour.toString()) }
     var forwardInbound by rememberSaveable(config.forwardInboundSms) { mutableStateOf(config.forwardInboundSms) }
+    var lowBatteryThreshold by rememberSaveable(config.lowBatteryThresholdPercent) {
+        mutableFloatStateOf(config.lowBatteryThresholdPercent.coerceIn(5, 50).toFloat())
+    }
 
     if (showRevokeDialog) {
         AlertDialog(
@@ -428,6 +436,68 @@ fun SecurityScreen(
                             .testTag("save_settings_button")
                     ) {
                         Text("Save Gateway Policy")
+                    }
+                }
+            }
+        }
+
+        // Device Alert Preferences (Low Battery Threshold)
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.BatteryAlert, contentDescription = null, tint = CoralAlert)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Device Alert Preferences", style = MaterialTheme.typography.titleMedium)
+                        }
+                        StatusPill(
+                            label = "${lowBatteryThreshold.roundToInt()}%",
+                            toneColor = CoralAlert
+                        )
+                    }
+                    Text(
+                        text = "Flag this device with a Low Battery warning on the Overview monitor when unplugged below this threshold.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = lowBatteryThreshold,
+                        onValueChange = { lowBatteryThreshold = it },
+                        valueRange = 5f..50f,
+                        steps = 44,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("battery_threshold_slider")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("5%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("50%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = { onSaveLowBatteryThreshold(lowBatteryThreshold.roundToInt()) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("save_battery_threshold_button")
+                    ) {
+                        Text("Save Battery Threshold")
                     }
                 }
             }

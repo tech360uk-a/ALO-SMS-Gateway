@@ -138,7 +138,8 @@ data class GatewayConfig(
     val lastEndpointLatencyMs: Long = 0L,
     val autoCheckUpdates: Boolean = true,
     val lastUpdateCheckAt: Long = 0L,
-    val customUpdateUrl: String = ""
+    val customUpdateUrl: String = "",
+    val lowBatteryThresholdPercent: Int = 20
 )
 
 class GatewayPreferencesStore(
@@ -207,6 +208,7 @@ class GatewayPreferencesStore(
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
         val CUSTOM_UPDATE_URL = stringPreferencesKey("custom_update_url")
+        val LOW_BATTERY_THRESHOLD_PCT = intPreferencesKey("low_battery_threshold_pct")
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data.map { prefs ->
@@ -291,7 +293,8 @@ class GatewayPreferencesStore(
             lastEndpointLatencyMs = prefs[Keys.LAST_ENDPOINT_LATENCY_MS] ?: 0L,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK_AT] ?: 0L,
-            customUpdateUrl = prefs[Keys.CUSTOM_UPDATE_URL].orEmpty()
+            customUpdateUrl = prefs[Keys.CUSTOM_UPDATE_URL].orEmpty(),
+            lowBatteryThresholdPercent = (prefs[Keys.LOW_BATTERY_THRESHOLD_PCT] ?: 20).coerceIn(5, 50)
         )
     }
 
@@ -583,6 +586,12 @@ class GatewayPreferencesStore(
     suspend fun recordUpdateCheckTimestamp() {
         context.gatewayDataStore.edit { prefs ->
             prefs[Keys.LAST_UPDATE_CHECK_AT] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun saveLowBatteryThreshold(percent: Int) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.LOW_BATTERY_THRESHOLD_PCT] = percent.coerceIn(5, 50)
         }
     }
 
