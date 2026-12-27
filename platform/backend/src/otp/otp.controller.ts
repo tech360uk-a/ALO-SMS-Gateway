@@ -12,13 +12,25 @@ export class PublicOtpController {
   @Post('otp/send')
   send(
     @CurrentOrganizationId() orgId: string,
-    @Body() body: { to?: string; recipient?: string; channel?: string; length?: number; purpose?: string },
+    @Body() body: {
+      to?: string;
+      recipient?: string;
+      channel?: string;
+      length?: number;
+      purpose?: string;
+      idempotencyKey?: string;
+      templateName?: string;
+      templateLanguage?: string;
+    },
   ) {
     return this.otp.send({
       organizationId: orgId,
       recipient: body.to ?? body.recipient ?? '',
       channel: body.channel,
       length: body.length,
+      idempotencyKey: body.idempotencyKey,
+      templateName: body.templateName,
+      templateLanguage: body.templateLanguage,
       actorType: 'API_KEY',
     });
   }
@@ -48,13 +60,24 @@ export class OtpController {
   send(
     @CurrentOrganizationId() orgId: string,
     @CurrentUser() user: { id: string } | undefined,
-    @Body() body: { to?: string; recipient?: string; channel?: string; length?: number },
+    @Body() body: {
+      to?: string;
+      recipient?: string;
+      channel?: string;
+      length?: number;
+      idempotencyKey?: string;
+      templateName?: string;
+      templateLanguage?: string;
+    },
   ) {
     return this.otp.send({
       organizationId: orgId,
       recipient: body.to ?? body.recipient ?? '',
       channel: body.channel,
       length: body.length,
+      idempotencyKey: body.idempotencyKey,
+      templateName: body.templateName,
+      templateLanguage: body.templateLanguage,
       actorType: user ? 'USER' : 'API_KEY',
       actorUserId: user?.id ?? null,
     });

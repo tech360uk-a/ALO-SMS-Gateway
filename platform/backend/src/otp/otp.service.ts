@@ -15,6 +15,7 @@ import { RateLimitService } from '../common/rate-limit';
 import { AuditService } from '../audit/audit.service';
 import { MessagesService } from '../messages/messages.service';
 import { EmailService } from '../email/email.service';
+import { OtpDeliveryService } from '../smart-delivery/otp-delivery.service';
 
 const OTP_TTL_MS = 10 * 60_000;
 const MAX_ATTEMPTS = 5;
@@ -28,6 +29,7 @@ export class OtpService {
     private readonly audit: AuditService,
     private readonly messages: MessagesService,
     private readonly email: EmailService,
+    private readonly otpDelivery: OtpDeliveryService,
   ) {}
 
   private recipientKey(channel: string, recipient: string): string {
@@ -39,21 +41,25 @@ export class OtpService {
     recipient: string;
     channel?: string;
     length?: number;
+    idempotencyKey?: string | null;
+    templateName?: string | null;
+    templateLanguage?: string | null;
     actorType?: 'API_KEY' | 'USER';
     actorUserId?: string | null;
   }) {
     if (!input.organizationId) {
       throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
     }
-    const channel = (input.channel ?? 'sms').toLowerCase();
-    if (channel !== 'sms' && channel !== 'email') {
-      throw new BadRequestException('channel must be sms or email');
+    const rawChannel = (input.channel ?? 'auto').toLowerCase();
+    if (!['sms', 'whatsapp', 'auto', 'email'].includes(rawChannel)) {
+      throw new BadRequestException('channel must be auto, whatsapp, sms, or email');
     }
+    const channel = rawChannel === 'email' ? 'email' : 'sms'; // Phone OTPs share unified rate-limit/verify bucket across WA & SMS
     const length = Math.min(Math.max(input.length ?? 6, 4), 8);
     let recipient: string;
     if (channel === 'sms') {
       const phone = normalizePhone(input.recipient ?? '');
-      if (!phone) throw new BadRequestException('Invalid SMS recipient (E.164 expected)');
+      if (!phone) throw new BadRequestException('Invalid phone recipient (E.164 expected)');
       recipient = phone;
     } else {
       recipient = (input.recipient ?? '').trim().toLowerCase();
@@ -97,23 +103,30 @@ export class OtpService {
     });
 
     let messageId: string | null = null;
+    let smartDeliveryId: string | null = null;
+    let deliveryChannel: string | null = null;
+    let fallbackReason: string | null = null;
     let onlineDevicesCount: number | undefined;
-    let deliveryStatus: 'QUEUED_FOR_DEVICE' | 'QUEUED_NO_ONLINE_DEVICE' | 'QUEUED_FOR_SMTP';
+    let deliveryStatus: string;
     let responseMessage: string;
     if (channel === 'sms') {
-      const sms = await this.messages.create({
+      const { smartDelivery, deduplicated } = await this.otpDelivery.dispatchOtp({
         organizationId: input.organizationId,
-        to: recipient,
-        body: `Your verification code is ${code}. It expires in 10 minutes.`,
-        kind: 'OTP',
-        skipSuppressionCheck: true,
-        skipQuotaCheck: true,
+        otpChallengeId: challenge.id,
+        recipient,
+        otpCode: code,
+        expiresAt: challenge.expiresAt,
+        idempotencyKey: input.idempotencyKey ?? null,
+        templateName: input.templateName ?? null,
+        templateLanguage: input.templateLanguage ?? null,
+        actorType: input.actorType ?? 'API_KEY',
+        actorUserId: input.actorUserId ?? null,
       });
-      messageId = sms.id;
-      await this.prisma.otpChallenge.update({
-        where: { id: challenge.id },
-        data: { messageId },
-      });
+      smartDeliveryId = smartDelivery.id;
+      deliveryChannel = smartDelivery.currentChannel ?? null;
+      fallbackReason = smartDelivery.fallbackReason ?? null;
+      messageId = smartDelivery.messageId ?? smartDelivery.id;
+
       const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000);
       onlineDevicesCount = await this.prisma.device.count({
         where: {
@@ -122,12 +135,26 @@ export class OtpService {
           lastHeartbeatAt: { gte: fiveMinutesAgo },
         },
       });
-      if (onlineDevicesCount > 0) {
-        deliveryStatus = 'QUEUED_FOR_DEVICE';
-        responseMessage = 'Verification code queued for delivery by online Android gateway device.';
+
+      if (deduplicated) {
+        deliveryStatus = 'DEDUPLICATED';
+        responseMessage = 'Duplicate OTP request suppressed by idempotency key.';
+      } else if (smartDelivery.currentChannel === 'WHATSAPP' && (smartDelivery.status === 'ACCEPTED' || smartDelivery.status === 'DELIVERED' || smartDelivery.status === 'READ')) {
+        deliveryStatus = smartDelivery.status === 'ACCEPTED' ? 'WHATSAPP_ACCEPTED_PENDING_DELIVERY' : 'WHATSAPP_DELIVERED';
+        responseMessage = smartDelivery.status === 'ACCEPTED'
+          ? 'Verification code accepted by WhatsApp Cloud API; awaiting delivery confirmation before any fallback.'
+          : 'Verification code delivered via WhatsApp. Paid SMS fallback skipped.';
+      } else if (smartDelivery.currentChannel === 'SIM_GATEWAY') {
+        deliveryStatus = onlineDevicesCount > 0 ? 'QUEUED_FOR_DEVICE' : 'QUEUED_NO_ONLINE_DEVICE';
+        responseMessage = onlineDevicesCount > 0
+          ? 'Verification code queued for delivery by online Android SIM gateway.'
+          : 'Verification code queued, but NO online Android gateway device is paired to send SMS.';
+      } else if (smartDelivery.currentChannel === 'PAID_SMS') {
+        deliveryStatus = 'PAID_SMS_FALLBACK_ACCEPTED';
+        responseMessage = 'Verification code dispatched via paid SMS fallback per policy.';
       } else {
-        deliveryStatus = 'QUEUED_NO_ONLINE_DEVICE';
-        responseMessage = 'Verification code queued, but NO online Android gateway device is paired to send SMS.';
+        deliveryStatus = 'FAILED_NO_CHANNEL';
+        responseMessage = 'Verification code could not be dispatched across permitted channels.';
       }
     } else {
       await this.email.queue({
@@ -138,6 +165,7 @@ export class OtpService {
         actorType: input.actorType ?? 'API_KEY',
         actorUserId: input.actorUserId ?? null,
       });
+      deliveryChannel = 'EMAIL';
       deliveryStatus = 'QUEUED_FOR_SMTP';
       responseMessage = 'Verification code queued for email delivery.';
     }
@@ -149,12 +177,15 @@ export class OtpService {
       action: 'otp.send',
       entityType: 'OtpChallenge',
       entityId: challenge.id,
-      detail: `channel=${channel} deliveryStatus=${deliveryStatus} recipient=${channel === 'sms' ? maskPhone(recipient) : maskEmail(recipient)}`,
+      detail: `channel=${deliveryChannel ?? channel} deliveryStatus=${deliveryStatus} fallbackReason=${fallbackReason ?? 'none'} recipient=${channel === 'sms' ? maskPhone(recipient) : maskEmail(recipient)}`,
     });
     return {
       ok: true,
       requestId: challenge.id,
       messageId: messageId ?? challenge.id,
+      smartDeliveryId,
+      deliveryChannel,
+      fallbackReason,
       status: 'DISPATCHED',
       deliveryStatus,
       ...(onlineDevicesCount !== undefined ? { onlineDevicesCount } : {}),
@@ -172,7 +203,8 @@ export class OtpService {
     if (!input.organizationId) {
       throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
     }
-    const channel = (input.channel ?? 'sms').toLowerCase();
+    const rawChannel = (input.channel ?? 'sms').toLowerCase();
+    const channel = rawChannel === 'email' ? 'email' : 'sms';
     const normalized = channel === 'sms'
       ? (normalizePhone(input.recipient ?? '') ?? input.recipient)
       : (input.recipient ?? '').trim().toLowerCase();

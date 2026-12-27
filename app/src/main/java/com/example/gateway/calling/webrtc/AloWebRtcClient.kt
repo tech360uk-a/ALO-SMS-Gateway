@@ -77,9 +77,11 @@ class AloWebRtcClient(
                 .setEnableInternalTracer(false)
                 .createInitializationOptions()
         )
+        val hwAecSupported = JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported()
+        val hwNsSupported = JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported()
         val audioDeviceModule = JavaAudioDeviceModule.builder(context.applicationContext)
-            .setUseHardwareAcousticEchoCanceler(true)
-            .setUseHardwareNoiseSuppressor(true)
+            .setUseHardwareAcousticEchoCanceler(hwAecSupported)
+            .setUseHardwareNoiseSuppressor(hwNsSupported)
             .createAudioDeviceModule()
 
         factory = PeerConnectionFactory.builder()

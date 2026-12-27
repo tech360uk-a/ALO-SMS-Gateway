@@ -6,6 +6,7 @@ import IORedis from 'ioredis';
 import { AppModule } from './app.module';
 import {
   QUEUE_EMAIL_SEND,
+  QUEUE_SMART_DELIVERY_FALLBACK,
   QUEUE_SMS_ASSIGN,
   QUEUE_WEBHOOK_DELIVERY,
 } from './queues/queues.service';
@@ -14,6 +15,7 @@ import { MessagesService } from './messages/messages.service';
 import { WebhooksService } from './webhooks/webhooks.service';
 import { EmailService } from './email/email.service';
 import { CampaignsService } from './campaigns/campaigns.service';
+import { SmartDeliveryRouter } from './smart-delivery/smart-delivery-router.service';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Worker');
@@ -22,6 +24,7 @@ async function bootstrap(): Promise<void> {
   const webhooks = ctx.get(WebhooksService);
   const email = ctx.get(EmailService);
   const campaigns = ctx.get(CampaignsService);
+  const smartRouter = ctx.get(SmartDeliveryRouter);
 
   const connection = new IORedis(process.env.REDIS_URL ?? 'redis://localhost:6379', {
     maxRetriesPerRequest: null,
@@ -70,7 +73,16 @@ async function bootstrap(): Promise<void> {
     { connection },
   );
 
-  for (const [name, w] of Object.entries({ assignWorker, webhookWorker, emailWorker })) {
+  const smartFallbackWorker = new Worker(
+    QUEUE_SMART_DELIVERY_FALLBACK,
+    async (job) => {
+      const { smartDeliveryId } = job.data as { smartDeliveryId: string };
+      await smartRouter.processFallbackJob(smartDeliveryId, `worker-${process.pid}`);
+    },
+    { connection },
+  );
+
+  for (const [name, w] of Object.entries({ assignWorker, webhookWorker, emailWorker, smartFallbackWorker })) {
     w.on('failed', (job, err) => {
       logger.warn(`${name} job ${job?.id ?? '?'} failed: ${err.message}`);
     });
@@ -95,6 +107,7 @@ async function bootstrap(): Promise<void> {
       assignWorker.close(),
       webhookWorker.close(),
       emailWorker.close(),
+      smartFallbackWorker.close(),
       connection.quit(),
       ctx.close(),
     ]);
@@ -102,7 +115,7 @@ async function bootstrap(): Promise<void> {
   };
   process.on('SIGTERM', () => void shutdown());
   process.on('SIGINT', () => void shutdown());
-  logger.log('Worker started: sms-assign, webhook-delivery, email-send, campaign tick (30s)');
+  logger.log('Worker started: sms-assign, webhook-delivery, email-send, smart-delivery-fallback, campaign tick (30s)');
 }
 
 void bootstrap();

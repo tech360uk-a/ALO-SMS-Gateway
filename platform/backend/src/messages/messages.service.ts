@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { MessageStatus, Prisma } from '@prisma/client';
+import { DeliveryChannel, MessageStatus, Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -90,6 +90,8 @@ export class MessagesService {
     actorUserId?: string | null;
     skipSuppressionCheck?: boolean;
     skipQuotaCheck?: boolean;
+    smartDeliveryId?: string | null;
+    deliveryChannel?: DeliveryChannel;
   }) {
     if (!input.organizationId) {
       throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
@@ -154,6 +156,8 @@ export class MessagesService {
         idempotencyKey: input.idempotencyKey ?? null,
         campaignId: input.campaignId ?? null,
         contactId: input.contactId ?? null,
+        smartDeliveryId: input.smartDeliveryId ?? null,
+        deliveryChannel: input.deliveryChannel ?? 'SIM_GATEWAY',
         createdByApiKeyId: input.createdByApiKeyId ?? null,
       },
     }).catch(async (err: unknown) => {
@@ -354,6 +358,9 @@ export class MessagesService {
       return msg; // idempotent no-op: stale report
     }
     const updated = await this.prisma.message.update({ where: { id: msg.id }, data });
+    if (updated.smartDeliveryId) {
+      await this.syncLinkedSmartDelivery(input.organizationId, updated.smartDeliveryId, updated.to, next, now, updated.errorCode, updated.errorMessage);
+    }
     const eventMap: Partial<Record<MessageStatus, string>> = {
       SENDING: 'message.sending',
       SENT: 'message.sent',
@@ -369,6 +376,76 @@ export class MessagesService {
       });
     }
     return updated;
+  }
+
+  private async syncLinkedSmartDelivery(
+    organizationId: string,
+    smartDeliveryId: string,
+    recipient: string,
+    status: MessageStatus,
+    now: Date,
+    errorCode?: string | null,
+    errorMessage?: string | null,
+  ) {
+    const sd = await this.prisma.smartDelivery.findFirst({
+      where: { id: smartDeliveryId, organizationId },
+    });
+    if (!sd) return;
+    if (sd.finalChannel === 'WHATSAPP' && (sd.status === 'DELIVERED' || sd.status === 'READ')) return;
+
+    if (status === 'DELIVERED') {
+      const policy = await this.prisma.channelPolicy.findUnique({ where: { organizationId } });
+      const simCost = (policy?.simGatewayCostMicroUsd ?? 0) * Math.max(sd.segmentCount, 1);
+      const paidCost = (policy?.paidSmsCostMicroUsd ?? 35000) * Math.max(sd.segmentCount, 1);
+      const avoided = Math.max(0, paidCost - simCost);
+      const transitioned = await this.prisma.smartDelivery.updateMany({
+        where: { id: sd.id, finalChannel: { not: 'WHATSAPP' }, status: { notIn: ['DELIVERED', 'READ'] } },
+        data: {
+          currentChannel: 'SIM_GATEWAY',
+          finalChannel: 'SIM_GATEWAY',
+          status: 'DELIVERED',
+          deliveredAt: now,
+          completedAt: now,
+          estimatedCostMicroUsd: simCost,
+          avoidedSmsCostMicroUsd: avoided,
+        },
+      });
+      if (transitioned.count > 0) {
+        await this.prisma.deliveryAttempt.updateMany({
+          where: { smartDeliveryId: sd.id, channel: 'SIM_GATEWAY' },
+          data: { status: 'DELIVERED', deliveredAt: now, costMicroUsd: simCost },
+        });
+        await this.prisma.contact.updateMany({
+          where: { organizationId, phone: recipient },
+          data: { lastSuccessfulChannel: 'SIM_GATEWAY' },
+        });
+      }
+    } else if (status === 'SENT') {
+      await this.prisma.smartDelivery.updateMany({
+        where: { id: sd.id, status: { notIn: ['DELIVERED', 'READ'] } },
+        data: { currentChannel: 'SIM_GATEWAY', status: 'SENT', sentAt: now },
+      });
+    } else if (status === 'FAILED') {
+      await this.prisma.deliveryAttempt.updateMany({
+        where: { smartDeliveryId: sd.id, channel: 'SIM_GATEWAY', status: { notIn: ['DELIVERED', 'READ'] } },
+        data: {
+          status: 'FAILED',
+          failedAt: now,
+          errorCode: errorCode ?? 'SIM_GATEWAY_FAILED',
+          errorMessage: errorMessage ?? null,
+        },
+      });
+      await this.prisma.smartDelivery.updateMany({
+        where: { id: sd.id, finalChannel: { not: 'WHATSAPP' }, status: { notIn: ['DELIVERED', 'READ'] } },
+        data: {
+          status: 'FAILED',
+          failedAt: now,
+          fallbackReason: errorCode ?? 'SIM_GATEWAY_FAILED',
+          providerErrorCode: errorCode ?? 'SIM_GATEWAY_FAILED',
+          providerErrorMessage: errorMessage ?? null,
+        },
+      });
+    }
   }
 
   /** Record an inbound SMS from a device; classify and apply consent changes. */
@@ -484,10 +561,11 @@ export class MessagesService {
     const monthStart = new Date();
     monthStart.setDate(1);
     monthStart.setHours(0, 0, 0, 0);
-    const [smsMonth, emailMonth, otpMonth, apiRequests] = await Promise.all([
+    const [smsMonth, emailMonth, otpMonth, whatsappMonth, apiRequests] = await Promise.all([
       this.prisma.message.count({ where: { organizationId, kind: 'SMS', createdAt: { gte: monthStart } } }),
       this.prisma.emailMessage.count({ where: { organizationId, createdAt: { gte: monthStart } } }),
       this.prisma.message.count({ where: { organizationId, kind: 'OTP', createdAt: { gte: monthStart } } }),
+      this.prisma.deliveryAttempt.count({ where: { organizationId, channel: 'WHATSAPP', requestedAt: { gte: monthStart } } }),
       this.prisma.apiKey.aggregate({
         where: { organizationId },
         _sum: { requestCount: true },
@@ -498,7 +576,7 @@ export class MessagesService {
       ok: true,
       smsCount: smsMonth,
       emailCount: emailMonth,
-      whatsappCount: 0,
+      whatsappCount: whatsappMonth,
       otpCount: otpMonth,
       apiRequests: apiRequests._sum.requestCount ?? 0,
       monthlyQuotaRemaining: Math.max(0, quota - smsMonth),
