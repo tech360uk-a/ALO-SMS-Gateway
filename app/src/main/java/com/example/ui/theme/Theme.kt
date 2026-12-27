@@ -7,61 +7,66 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val AloDarkColorScheme = darkColorScheme(
-    primary = CyanElectric,
-    onPrimary = ObsidianBg,
-    primaryContainer = CyanContainerDark,
-    onPrimaryContainer = CyanElectric,
-    secondary = EmeraldSignal,
-    onSecondary = ObsidianBg,
-    secondaryContainer = EmeraldContainerDark,
-    onSecondaryContainer = EmeraldSignal,
-    tertiary = AmberTelemetry,
-    onTertiary = ObsidianBg,
-    tertiaryContainer = AmberContainerDark,
-    onTertiaryContainer = AmberTelemetry,
-    error = CoralAlert,
-    onError = Color.White,
-    errorContainer = CoralContainerDark,
-    onErrorContainer = CoralAlert,
-    background = ObsidianBg,
-    onBackground = TextPrimaryDark,
-    surface = ObsidianSurface,
-    onSurface = TextPrimaryDark,
-    surfaceVariant = ObsidianSurfaceElevated,
-    onSurfaceVariant = TextSecondaryDark,
-    outline = ObsidianOutline,
-    outlineVariant = ObsidianOutline
+    primary = AloBlueAccessibleDark,
+    onPrimary = AloBgDark,
+    primaryContainer = AloPrimaryContainerDark,
+    onPrimaryContainer = AloTextDark,
+    secondary = AloSuccessDark,
+    onSecondary = AloBgDark,
+    secondaryContainer = AloSuccessContainerDark,
+    onSecondaryContainer = AloSuccessDark,
+    tertiary = AloOrangeAccessibleDark,
+    onTertiary = AloBgDark,
+    tertiaryContainer = AloAccentContainerDark,
+    onTertiaryContainer = AloOrangeAccessibleDark,
+    error = AloErrorDark,
+    onError = AloBgDark,
+    errorContainer = AloErrorContainerDark,
+    onErrorContainer = AloErrorDark,
+    background = AloBgDark,
+    onBackground = AloTextDark,
+    surface = AloSurfaceDark,
+    onSurface = AloTextDark,
+    surfaceVariant = AloSurfaceElevatedDark,
+    onSurfaceVariant = AloMutedDark,
+    outline = AloBorderDark,
+    outlineVariant = AloBorderStrongDark
 )
 
 private val AloLightColorScheme = lightColorScheme(
-    primary = CyanDeep,
-    onPrimary = Color.White,
-    primaryContainer = CyanContainerLight,
-    onPrimaryContainer = CyanDeep,
-    secondary = EmeraldDeep,
-    onSecondary = Color.White,
-    tertiary = AmberDeep,
-    onTertiary = Color.White,
-    error = CoralDeep,
-    onError = Color.White,
-    background = AlabasterBg,
-    onBackground = TextPrimaryLight,
-    surface = AlabasterSurface,
-    onSurface = TextPrimaryLight,
-    surfaceVariant = AlabasterSurfaceElevated,
-    onSurfaceVariant = TextSecondaryLight,
-    outline = AlabasterOutline,
-    outlineVariant = AlabasterOutline
+    primary = AloBlue,
+    onPrimary = AloWhite,
+    primaryContainer = AloPrimaryContainerLight,
+    onPrimaryContainer = AloNavy,
+    secondary = AloNavy,
+    onSecondary = AloWhite,
+    secondaryContainer = AloSurfaceElevatedLight,
+    onSecondaryContainer = AloNavy,
+    tertiary = AloOrangeAccessibleLight,
+    onTertiary = AloWhite,
+    tertiaryContainer = AloAccentContainerLight,
+    onTertiaryContainer = AloOrangeAccessibleLight,
+    error = AloErrorLight,
+    onError = AloWhite,
+    errorContainer = AloErrorContainerLight,
+    onErrorContainer = AloErrorLight,
+    background = AloBgLight,
+    onBackground = AloTextLight,
+    surface = AloSurfaceLight,
+    onSurface = AloTextBodyLight,
+    surfaceVariant = AloSurfaceElevatedLight,
+    onSurfaceVariant = AloMutedLight,
+    outline = AloBorderLight,
+    outlineVariant = AloBorderStrongLight
 )
 
 private val AloShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp)
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp)
 )
 
 @Composable

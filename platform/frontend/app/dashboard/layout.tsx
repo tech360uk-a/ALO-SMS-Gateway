@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { clearSession, getOrgId, setOrgId } from '@/lib/api';
 import { useMe } from '@/lib/ui';
+import { AloBrandMark } from '@/components/AloBrandMark';
+import { AloThemeToggle } from '@/components/AloThemeToggle';
 
 const NAV = [
   { href: '/dashboard', label: 'Overview' },
@@ -42,8 +44,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="layout">
-      <aside className="sidebar">
-        <h1>ALO Gateway</h1>
+      <a href="#main-content" className="alo-skip-link">Skip to main content</a>
+      <aside className="sidebar" aria-label="Workspace navigation">
+        <div className="sidebar-brand">
+          <AloBrandMark productName="Gateway" />
+        </div>
         {orgs.length > 1 && (
           <>
             <label htmlFor="org-switch">Organization</label>
@@ -61,25 +66,36 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </select>
           </>
         )}
-        {NAV.map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={pathname === item.href ? 'active' : undefined}
-          >
-            {item.label}
-          </Link>
-        ))}
+        {NAV.map((item) => {
+          const isActive = pathname === item.href;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={isActive ? 'active' : undefined}
+              aria-current={isActive ? 'page' : undefined}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
         {me?.role === 'SUPER_ADMIN' && (
-          <Link href="/admin" className={pathname?.startsWith('/admin') ? 'active' : undefined}>
+          <Link
+            href="/admin"
+            className={pathname?.startsWith('/admin') ? 'active' : undefined}
+            aria-current={pathname?.startsWith('/admin') ? 'page' : undefined}
+          >
             Super Admin
           </Link>
         )}
         <div className="spacer" />
-        <span className="muted">{me?.email}</span>
-        <button className="secondary" onClick={logout}>Log out</button>
+        <div className="sidebar-footer">
+          <AloThemeToggle />
+          <span className="muted" style={{ wordBreak: 'break-all' }}>{me?.email}</span>
+          <button type="button" className="secondary" onClick={logout}>Log out</button>
+        </div>
       </aside>
-      <main className="main">{children}</main>
+      <main id="main-content" className="main">{children}</main>
     </div>
   );
 }

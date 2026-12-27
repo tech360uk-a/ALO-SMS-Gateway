@@ -504,6 +504,7 @@ export class MessagesService {
       monthlyQuotaRemaining: Math.max(0, quota - smsMonth),
       monthlyQuota: quota,
       plan: org?.plan?.name ?? 'FREE',
+      lowBatteryThreshold: org?.lowBatteryThreshold ?? 20,
     };
   }
 

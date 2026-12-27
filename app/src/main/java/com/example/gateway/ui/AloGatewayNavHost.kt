@@ -461,6 +461,12 @@ fun AloGatewayRoot(
                                         prefsStore?.saveUpdateSettings(autoCheck, customUrl)
                                         snackbarHostState.showSnackbar("Update settings saved.")
                                     }
+                                },
+                                onSaveLowBatteryThreshold = { percent ->
+                                    updateScope.launch {
+                                        prefsStore?.saveLowBatteryThreshold(percent)
+                                        snackbarHostState.showSnackbar("Low battery threshold saved ($percent%).")
+                                    }
                                 }
                             )
                         }

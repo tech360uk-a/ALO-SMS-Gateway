@@ -1,5 +1,8 @@
 package com.example.gateway.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Key
@@ -62,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -400,6 +405,9 @@ fun OverviewScreen(
         item {
             BatteryTelemetryCard(
                 telemetry = telemetry,
+                deviceId = config.deviceId,
+                deviceName = config.deviceName,
+                lowBatteryThreshold = config.lowBatteryThresholdPercent,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -692,17 +700,43 @@ private fun LifecycleCounterBox(
 @Composable
 private fun BatteryTelemetryCard(
     telemetry: DeviceTelemetrySnapshot?,
+    deviceId: String,
+    deviceName: String,
+    lowBatteryThreshold: Int,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val safeThreshold = lowBatteryThreshold.coerceIn(5, 50)
     val percent = telemetry?.batteryPercent ?: 0
     val isCharging = telemetry?.isCharging == true
-    val isLow = telemetry != null && !isCharging && percent < 20
+    val isLow = telemetry != null && !isCharging && percent < safeThreshold
+    val warnBand = (safeThreshold + 20).coerceIn(50, 90)
     val accentColor = when {
         telemetry == null -> MaterialTheme.colorScheme.onSurfaceVariant
         isCharging -> EmeraldSignal
-        percent < 20 -> CoralAlert
-        percent < 50 -> AmberTelemetry
+        isLow -> CoralAlert
+        percent < warnBand -> AmberTelemetry
         else -> EmeraldSignal
+    }
+    val csvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri == null || telemetry == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val csv = buildBatteryTelemetryCsv(
+                deviceId = deviceId,
+                deviceName = deviceName,
+                telemetry = telemetry,
+                lowBatteryThreshold = safeThreshold
+            )
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                it.write(csv)
+            } ?: error("Unable to open output stream")
+        }.onSuccess {
+            Toast.makeText(context, "Battery telemetry CSV exported", Toast.LENGTH_SHORT).show()
+        }.onFailure { err ->
+            Toast.makeText(context, "Export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+        }
     }
     val statusPillLabel = when {
         telemetry == null -> "AWAITING"
@@ -860,12 +894,99 @@ private fun BatteryTelemetryCard(
 
             if (isLow) {
                 Text(
-                    text = "Connect a charger soon to prevent Android from throttling SMS dispatch or stopping the gateway service.",
+                    text = "Below configured threshold ($safeThreshold%). Connect a charger soon to prevent Android from throttling SMS dispatch or stopping the gateway service.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CoralAlert
                 )
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Warning threshold: $safeThreshold%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = {
+                        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                            .format(java.util.Date())
+                        csvLauncher.launch("alo-battery-telemetry-$stamp.csv")
+                    },
+                    enabled = telemetry != null,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("export_battery_csv_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export CSV")
+                }
+            }
         }
+    }
+}
+
+private fun escapeCsvValue(raw: String): String {
+    val safe = if (raw.isNotEmpty() && raw[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+        "'$raw"
+    } else {
+        raw
+    }
+    return "\"${safe.replace("\"", "\"\"")}\""
+}
+
+private fun buildBatteryTelemetryCsv(
+    deviceId: String,
+    deviceName: String,
+    telemetry: DeviceTelemetrySnapshot,
+    lowBatteryThreshold: Int
+): String {
+    val headers = listOf(
+        "Device ID",
+        "Device Name",
+        "Battery %",
+        "Status",
+        "Charging",
+        "Low Battery Warning",
+        "Warning Threshold %",
+        "Power Source",
+        "Temperature C",
+        "Voltage mV",
+        "Health",
+        "Network Type",
+        "Captured At"
+    )
+    val isLow = !telemetry.isCharging && telemetry.batteryPercent < lowBatteryThreshold
+    val capturedIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("UTC")
+    }.format(java.util.Date(telemetry.capturedAt))
+    val row = listOf(
+        deviceId,
+        deviceName,
+        telemetry.batteryPercent.toString(),
+        telemetry.batteryStatusLabel,
+        if (telemetry.isCharging) "Yes" else "No",
+        if (isLow) "Yes" else "No",
+        lowBatteryThreshold.toString(),
+        telemetry.powerSource,
+        telemetry.batteryTemperatureC?.let { String.format(java.util.Locale.US, "%.1f", it) }.orEmpty(),
+        telemetry.batteryVoltageMv?.toString().orEmpty(),
+        telemetry.batteryHealthLabel,
+        telemetry.networkType,
+        capturedIso
+    )
+    return buildString {
+        append(headers.joinToString(",") { escapeCsvValue(it) })
+        append("\r\n")
+        append(row.joinToString(",") { escapeCsvValue(it) })
     }
 }
 

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ALO Labs — Universal Design System Reference</title>
+  <link rel="stylesheet" href="../styles/tokens.css" />
+  <link rel="stylesheet" href="../styles/components.css" />
+  <style>
+    body { margin: 0; font-family: var(--alo-font-sans); background: var(--alo-bg); color: var(--alo-text-body); }
+    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; background: var(--alo-surface); border-bottom: 1px solid var(--alo-border); }
+    .section { margin-top: 24px; }
+    .swatch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+    .swatch { border: 1px solid var(--alo-border); border-radius: 10px; overflow: hidden; background: var(--alo-surface); }
+    .swatch-color { height: 56px; }
+    .swatch-meta { padding: 10px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="alo-brand-lockup">
+      <span class="alo-brand-monogram" aria-hidden="true">AL</span>
+      <span class="alo-brand-text">
+        <span class="alo-brand-name">ALO Labs</span>
+        <span class="alo-brand-tagline">Intelligence. Engineered.</span>
+      </span>
+    </div>
+    <button type="button" class="alo-btn alo-btn-secondary" id="themeToggle">Switch to Dark Theme</button>
+  </header>
+  <main class="alo-container" style="padding-top: 24px; padding-bottom: 48px;">
+    <h1 style="font-family: var(--alo-font-display); color: var(--alo-text); margin: 0 0 6px;">Universal Design System v1.0</h1>
+    <p style="margin: 0; color: var(--alo-text-muted);">Official reference template for light and dark themes, color tokens, typography, and accessible primitives.</p>
+    <div class="section swatch-grid">
+      <div class="swatch"><div class="swatch-color" style="background:#F4510B;"></div><div class="swatch-meta"><strong>ALO Orange</strong><br />#F4510B</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#1454B8;"></div><div class="swatch-meta"><strong>ALO Blue</strong><br />#1454B8</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#101D50;"></div><div class="swatch-meta"><strong>ALO Navy</strong><br />#101D50</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#F6F8FC;"></div><div class="swatch-meta"><strong>Background Light</strong><br />#F6F8FC</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#0B1020;"></div><div class="swatch-meta"><strong>Background Dark</strong><br />#0B1020</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#E2E8F0;"></div><div class="swatch-meta"><strong>Border</strong><br />#E2E8F0</div></div>
+    </div>
+    <div class="section alo-card">
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+        <button class="alo-btn alo-btn-primary">Primary Action</button>
+        <button class="alo-btn alo-btn-accent">Brand Accent</button>
+        <button class="alo-btn alo-btn-secondary">Secondary</button>
+        <button class="alo-btn alo-btn-danger">Danger</button>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+        <span class="alo-badge alo-badge-success"><span aria-hidden="true">✓</span> Delivered</span>
+        <span class="alo-badge alo-badge-warning"><span aria-hidden="true">!</span> Queued</span>
+        <span class="alo-badge alo-badge-error"><span aria-hidden="true">×</span> Failed</span>
+        <span class="alo-badge alo-badge-info"><span aria-hidden="true">i</span> Active</span>
+      </div>
+      <div class="alo-alert alo-alert-info" role="status">
+        <strong aria-hidden="true">i</strong>
+        <div>Official vector logo SVG pending — temporary monogram lockup preserves brand proportions and palette.</div>
+      </div>
+    </div>
+  </main>
+  <script>
+    const btn = document.getElementById('themeToggle');
+    btn.addEventListener('click', () => {
+      const root = document.documentElement;
+      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      btn.textContent = next === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme';
+    });
+  </script>
+</body>
+</html>

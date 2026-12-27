@@ -1,0 +1,38 @@
+{
+  "name": "@alo-labs/design-system",
+  "version": "1.0.0",
+  "description": "ALO Labs Universal Brand Identity & Design System — Intelligence. Engineered.",
+  "license": "UNLICENSED",
+  "private": true,
+  "exports": {
+    "./tokens": "./tokens/index.ts",
+    "./tokens.json": "./tokens/tokens.json",
+    "./typography": "./typography/index.ts",
+    "./themes/compose": "./themes/compose/AloDesignTokens.kt",
+    "./styles/tokens.css": "./styles/tokens.css",
+    "./styles/components.css": "./styles/components.css",
+    "./components": "./components/index.tsx",
+    "./layouts": "./layouts/index.tsx",
+    "./icons": "./icons/index.ts"
+  },
+  "files": [
+    "tokens",
+    "themes",
+    "typography",
+    "components",
+    "layouts",
+    "icons",
+    "templates",
+    "styles",
+    "documentation",
+    "examples"
+  ],
+  "homepage": "https://alolabs.net",
+  "keywords": [
+    "alo-labs",
+    "design-system",
+    "tokens",
+    "accessibility",
+    "wcag"
+  ]
+}

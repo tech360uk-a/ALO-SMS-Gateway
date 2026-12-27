@@ -1,0 +1,183 @@
+/* ==========================================================================
+ * ALO Labs Universal Design System — Component Primitives
+ * Consumes CSS custom properties defined in styles/tokens.css
+ * ========================================================================== */
+
+.alo-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--alo-text);
+  text-decoration: none;
+}
+
+.alo-brand-monogram {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: var(--alo-radius-md);
+  display: grid;
+  place-items: center;
+  background: var(--alo-navy);
+  color: var(--alo-white);
+  font-family: var(--alo-font-display);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  position: relative;
+}
+
+.alo-brand-monogram::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--alo-orange);
+}
+
+.alo-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.alo-brand-name {
+  font-family: var(--alo-font-display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.015em;
+  color: var(--alo-text);
+}
+
+.alo-brand-tagline {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--alo-text-muted);
+  letter-spacing: 0.02em;
+}
+
+.alo-card {
+  background: var(--alo-surface);
+  border: 1px solid var(--alo-border);
+  border-radius: var(--alo-radius-lg);
+  padding: var(--alo-space-2);
+  box-shadow: var(--alo-shadow-sm);
+}
+
+.alo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: var(--alo-radius-md);
+  font-family: var(--alo-font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color var(--alo-duration-fast) var(--alo-ease),
+              border-color var(--alo-duration-fast) var(--alo-ease),
+              color var(--alo-duration-fast) var(--alo-ease);
+}
+
+.alo-btn-primary {
+  background: var(--alo-primary);
+  color: var(--alo-on-primary);
+}
+.alo-btn-primary:hover { background: var(--alo-primary-hover); text-decoration: none; }
+
+.alo-btn-accent {
+  background: var(--alo-accent);
+  color: var(--alo-on-accent);
+}
+.alo-btn-accent:hover { background: var(--alo-accent-hover); text-decoration: none; }
+
+.alo-btn-secondary {
+  background: var(--alo-surface-elevated);
+  border-color: var(--alo-border-strong);
+  color: var(--alo-text);
+}
+.alo-btn-secondary:hover { border-color: var(--alo-primary); text-decoration: none; }
+
+.alo-btn-danger {
+  background: var(--alo-error);
+  color: var(--alo-on-error);
+}
+
+.alo-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.alo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--alo-radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--alo-border);
+  background: var(--alo-surface-elevated);
+  color: var(--alo-text-body);
+}
+
+.alo-badge-success { background: var(--alo-success-bg); border-color: var(--alo-success-border); color: var(--alo-success); }
+.alo-badge-warning { background: var(--alo-warning-bg); border-color: var(--alo-warning-border); color: var(--alo-warning); }
+.alo-badge-error   { background: var(--alo-error-bg);   border-color: var(--alo-error-border);   color: var(--alo-error); }
+.alo-badge-info    { background: var(--alo-info-bg);    border-color: var(--alo-info-border);    color: var(--alo-info); }
+
+.alo-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--alo-radius-md);
+  border: 1px solid var(--alo-border);
+  background: var(--alo-surface-elevated);
+  color: var(--alo-text-body);
+  font-size: 14px;
+}
+.alo-alert-success { background: var(--alo-success-bg); border-color: var(--alo-success-border); color: var(--alo-success); }
+.alo-alert-warning { background: var(--alo-warning-bg); border-color: var(--alo-warning-border); color: var(--alo-warning); }
+.alo-alert-error   { background: var(--alo-error-bg);   border-color: var(--alo-error-border);   color: var(--alo-error); }
+.alo-alert-info    { background: var(--alo-info-bg);    border-color: var(--alo-info-border);    color: var(--alo-info); }
+
+.alo-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--alo-surface-elevated) 25%,
+    var(--alo-border) 50%,
+    var(--alo-surface-elevated) 75%
+  );
+  background-size: 200% 100%;
+  border-radius: var(--alo-radius-sm);
+  animation: alo-shimmer 1.4s ease infinite;
+}
+
+@keyframes alo-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.alo-empty-state {
+  text-align: center;
+  padding: var(--alo-space-4) var(--alo-space-2);
+  border: 1px dashed var(--alo-border-strong);
+  border-radius: var(--alo-radius-lg);
+  color: var(--alo-text-muted);
+}
+
+.alo-empty-state h4 {
+  margin: 8px 0 4px;
+  font-family: var(--alo-font-display);
+  color: var(--alo-text);
+  font-size: 16px;
+}

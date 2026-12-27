@@ -1,0 +1,201 @@
+/* ==========================================================================
+ * ALO Labs Universal Brand Identity & Design System — Core Tokens
+ * Tagline: Intelligence. Engineered.
+ * Website: https://alolabs.net | Platform Domain: https://ai.alolabs.net
+ * Light & Dark themes engineered for WCAG 2.2 AA contrast.
+ * ========================================================================== */
+
+:root,
+[data-theme="light"] {
+  /* Official Brand Palette */
+  --alo-orange: #F4510B;
+  --alo-orange-hover: #D94406;
+  --alo-blue: #1454B8;
+  --alo-blue-hover: #0F4191;
+  --alo-navy: #101D50;
+  --alo-white: #FFFFFF;
+
+  /* Semantic Theme Tokens — Light */
+  --alo-primary: #1454B8;
+  --alo-primary-hover: #0F4191;
+  --alo-on-primary: #FFFFFF;
+  --alo-secondary: #101D50;
+  --alo-on-secondary: #FFFFFF;
+  --alo-accent: #C23D05;
+  --alo-accent-hover: #9E3104;
+  --alo-on-accent: #FFFFFF;
+
+  --alo-bg: #F6F8FC;
+  --alo-surface: #FFFFFF;
+  --alo-surface-elevated: #EEF2F9;
+  --alo-text: #101D50;
+  --alo-text-body: #1E293B;
+  --alo-text-muted: #475569;
+  --alo-border: #E2E8F0;
+  --alo-border-strong: #CBD5E1;
+
+  --alo-success: #047857;
+  --alo-success-bg: #ECFDF5;
+  --alo-success-border: #A7F3D0;
+  --alo-warning: #B45309;
+  --alo-warning-bg: #FFFBEB;
+  --alo-warning-border: #FCD34D;
+  --alo-error: #B91C1C;
+  --alo-on-error: #FFFFFF;
+  --alo-error-bg: #FEF2F2;
+  --alo-error-border: #FCA5A5;
+  --alo-info: #1454B8;
+  --alo-info-bg: #EFF6FF;
+  --alo-info-border: #BFDBFE;
+  --alo-focus: #1454B8;
+
+  /* Elevation */
+  --alo-shadow-sm: 0 1px 2px rgba(16, 29, 80, 0.06);
+  --alo-shadow-md: 0 4px 12px rgba(16, 29, 80, 0.08);
+  --alo-shadow-lg: 0 12px 28px rgba(16, 29, 80, 0.12);
+
+  /* Typography */
+  --alo-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --alo-font-display: "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --alo-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* 8px Spacing Scale */
+  --alo-space-0: 0px;
+  --alo-space-0-5: 4px;
+  --alo-space-1: 8px;
+  --alo-space-2: 16px;
+  --alo-space-3: 24px;
+  --alo-space-4: 32px;
+  --alo-space-5: 40px;
+  --alo-space-6: 48px;
+  --alo-space-8: 64px;
+
+  /* Border Radius */
+  --alo-radius-sm: 6px;
+  --alo-radius-md: 8px;
+  --alo-radius-lg: 12px;
+  --alo-radius-xl: 16px;
+  --alo-radius-pill: 9999px;
+
+  /* Motion */
+  --alo-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --alo-duration-fast: 150ms;
+  --alo-duration-std: 220ms;
+  --alo-duration-emph: 300ms;
+
+  /* Backwards-compatibility aliases for existing portals */
+  --bg: var(--alo-bg);
+  --panel: var(--alo-surface);
+  --panel-2: var(--alo-surface-elevated);
+  --text: var(--alo-text-body);
+  --muted: var(--alo-text-muted);
+  --accent: var(--alo-primary);
+  --accent-2: var(--alo-primary-hover);
+  --brand-accent: var(--alo-accent);
+  --danger: var(--alo-error);
+  --ok: var(--alo-success);
+  --warn: var(--alo-warning);
+  --border: var(--alo-border);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --alo-primary: #5B9BFF;
+  --alo-primary-hover: #7EB1FF;
+  --alo-on-primary: #0B1020;
+  --alo-secondary: #1A2B66;
+  --alo-on-secondary: #FFFFFF;
+  --alo-accent: #FF7A3D;
+  --alo-accent-hover: #FF9461;
+  --alo-on-accent: #0B1020;
+
+  --alo-bg: #0B1020;
+  --alo-surface: #111A33;
+  --alo-surface-elevated: #182447;
+  --alo-text: #F8FAFC;
+  --alo-text-body: #E2E8F0;
+  --alo-text-muted: #94A3B8;
+  --alo-border: #223057;
+  --alo-border-strong: #33477D;
+
+  --alo-success: #34D399;
+  --alo-success-bg: rgba(16, 185, 129, 0.14);
+  --alo-success-border: rgba(52, 211, 153, 0.40);
+  --alo-warning: #FBBF24;
+  --alo-warning-bg: rgba(245, 158, 11, 0.14);
+  --alo-warning-border: rgba(251, 191, 36, 0.40);
+  --alo-error: #F87171;
+  --alo-on-error: #0B1020;
+  --alo-error-bg: rgba(239, 68, 68, 0.14);
+  --alo-error-border: rgba(248, 113, 113, 0.45);
+  --alo-info: #60A5FA;
+  --alo-info-bg: rgba(20, 84, 184, 0.22);
+  --alo-info-border: rgba(96, 165, 250, 0.45);
+  --alo-focus: #5B9BFF;
+
+  --alo-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --alo-shadow-md: 0 4px 14px rgba(0, 0, 0, 0.42);
+  --alo-shadow-lg: 0 14px 32px rgba(0, 0, 0, 0.52);
+
+  color-scheme: dark;
+}
+
+/* Responsive 4 / 8 / 12-column Grid System */
+.alo-container {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 var(--alo-space-2);
+}
+
+.alo-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--alo-space-2);
+}
+
+@media (min-width: 640px) {
+  .alo-container { padding: 0 var(--alo-space-3); }
+  .alo-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1024px) {
+  .alo-container { padding: 0 var(--alo-space-4); }
+  .alo-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--alo-space-3); }
+}
+
+/* Accessibility Base */
+.alo-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 999;
+  background: var(--alo-primary);
+  color: var(--alo-on-primary);
+  padding: var(--alo-space-1) var(--alo-space-2);
+  border-radius: var(--alo-radius-md);
+  font-weight: 600;
+}
+
+.alo-skip-link:focus {
+  left: var(--alo-space-2);
+  top: var(--alo-space-2);
+}
+
+:focus-visible {
+  outline: 2px solid var(--alo-focus);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
