@@ -7,17 +7,12 @@
  */
 import { MembershipRole, PrismaClient, UserRole } from '@prisma/client';
 import * as crypto from 'crypto';
+import { hashPassword } from '../src/common/security';
 
 const prisma = new PrismaClient();
 
 function sha256Hex(input: string): string {
   return crypto.createHash('sha256').update(input, 'utf8').digest('hex');
-}
-
-function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16);
-  const derived = crypto.scryptSync(password, salt, 64) as Buffer;
-  return `scrypt:${salt.toString('base64')}:${derived.toString('base64')}`;
 }
 
 async function main(): Promise<void> {
@@ -45,7 +40,7 @@ async function main(): Promise<void> {
           data: {
             email: adminEmail,
             name: 'Platform Super Admin',
-            passwordHash: hashPassword(adminPassword),
+            passwordHash: await hashPassword(adminPassword),
             role: UserRole.SUPER_ADMIN,
           },
         });

@@ -15,7 +15,8 @@ import { MessagesService } from './messages/messages.service';
 import { WebhooksService } from './webhooks/webhooks.service';
 import { EmailService } from './email/email.service';
 import { CampaignsService } from './campaigns/campaigns.service';
-import { SmartDeliveryRouter } from './smart-delivery/smart-delivery-router.service';
+import { DeliveryStatusReconciliationService } from './delivery/delivery-status-reconciliation.service';
+import { SmartDeliveryRouter } from './delivery/smart-delivery-router.service';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Worker');
@@ -24,7 +25,8 @@ async function bootstrap(): Promise<void> {
   const webhooks = ctx.get(WebhooksService);
   const email = ctx.get(EmailService);
   const campaigns = ctx.get(CampaignsService);
-  const smartRouter = ctx.get(SmartDeliveryRouter);
+  const deliveryReconciliation = ctx.get(DeliveryStatusReconciliationService);
+  const deliveryRouter = ctx.get(SmartDeliveryRouter);
 
   const connection = new IORedis(process.env.REDIS_URL ?? 'redis://localhost:6379', {
     maxRetriesPerRequest: null,
@@ -93,6 +95,10 @@ async function bootstrap(): Promise<void> {
   const tick = async () => {
     try {
       await campaigns.tick();
+      const due = await deliveryReconciliation.reconcileDue();
+      for (const deliveryId of due) {
+        await deliveryRouter.reconcileAndMaybeFallback(deliveryId).catch(() => undefined);
+      }
     } catch (err) {
       logger.warn(`campaign tick failed: ${err instanceof Error ? err.message : 'unknown'}`);
     }

@@ -126,12 +126,12 @@ fun ZeroCostOtpSection(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = EmeraldSignal, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Zero-Cost Multi-Company OTP Router", style = MaterialTheme.typography.titleMedium)
+                        Text("Smart Delivery OTP (server routed)", style = MaterialTheme.typography.titleMedium)
                     }
                     StatusPill(label = "$0 • PRIVATE", toneColor = EmeraldSignal)
                 }
                 Text(
-                    text = "1. WhatsApp first (if available) -> 2. Android SIM Gateway fallback (SmsManager) -> 3. Own Gmail/SMTP fallback. Zero paid SMS providers, zero public signups, unlimited internal companies.",
+                    text = "Local OTP dispatch and verification are disabled. Use the platform OTP endpoint: official WhatsApp Cloud API first, then own SIM, then explicitly enabled paid SMS with consent and expiry checks.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -150,7 +150,7 @@ fun ZeroCostOtpSection(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Student OTP Waterfall Dispatch ($0)", style = MaterialTheme.typography.titleMedium)
+                Text("Platform OTP required", style = MaterialTheme.typography.titleMedium)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -191,18 +191,18 @@ fun ZeroCostOtpSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Try WhatsApp First -> SIM Fallback", style = MaterialTheme.typography.bodyLarge)
+                        Text("Use SmartDeliveryRouter", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            text = "Falls back automatically to Android SIM if WhatsApp isn't active",
+                            text = "Consent, approved templates, expiration, reconciliation, and paid-SMS policy are enforced by the server.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = preferWhatsApp, onCheckedChange = { preferWhatsApp = it })
+                    Switch(checked = false, onCheckedChange = null, enabled = false)
                 }
                 Button(
                     onClick = { onDispatchFreeOtp(otpCompany, studentPhone, studentEmail, preferWhatsApp) },
-                    enabled = !isBusy && (studentPhone.isNotBlank() || studentEmail.isNotBlank()),
+                    enabled = false,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -210,7 +210,7 @@ fun ZeroCostOtpSection(
                 ) {
                     Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Send Free Student OTP")
+                    Text("Use Platform OTP Endpoint")
                 }
 
                 lastOtpResult?.let { result ->

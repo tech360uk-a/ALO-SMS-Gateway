@@ -108,7 +108,6 @@ fun EnrollmentScreen(
     }
     var manualDeviceName by rememberSaveable(config.deviceName) { mutableStateOf(config.deviceName) }
     var regenerateId by rememberSaveable { mutableStateOf(false) }
-    var includeSecretInQr by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.pendingProvisioningPayload) {
         val incoming = state.pendingProvisioningPayload ?: return@LaunchedEffect
@@ -620,7 +619,8 @@ fun EnrollmentScreen(
         // Outbound Node Pairing QR Card (Always visible once a Device ID exists)
         if (config.deviceId.isNotBlank()) {
             item {
-                val activeSecret = if (includeSecretInQr) state.revealedNodeCredentials?.second else null
+                // Raw API secrets must never be encoded in a QR or deep link.
+                val activeSecret: String? = null
                 val pairingUri = QrProvisioningManager.buildNodePairingUri(
                     deviceId = config.deviceId,
                     clusterUrl = config.serverBaseUrl,
@@ -634,11 +634,7 @@ fun EnrollmentScreen(
                     QrCodeProvisioningCard(
                         payload = pairingUri,
                         title = "Node Pairing QR Code",
-                        subtitle = if (activeSecret != null) {
-                            "Includes full Keystore API Secret for authorized ALO Admin console import."
-                        } else {
-                            "Scan from ALO Labs Admin console to pair Device ID & SHA-256 fingerprint without exposing raw secrets."
-                        }
+                        subtitle = "Pair using non-secret identifiers and a SHA-256 fingerprint; raw credentials stay in Keystore."
                     )
 
                     if (config.hasDeviceSecret) {
@@ -647,39 +643,11 @@ fun EnrollmentScreen(
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Include API Secret in QR", style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        text = "Off by default; enable only when pairing offline in front of ALO Admin.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (includeSecretInQr && state.revealedNodeCredentials == null) {
-                                        TextButton(onClick = onToggleRevealNodeCredentials) {
-                                            Text("Unlock")
-                                        }
-                                    }
-                                    Switch(
-                                        checked = includeSecretInQr,
-                                        onCheckedChange = { checked ->
-                                            includeSecretInQr = checked
-                                            if (checked && state.revealedNodeCredentials == null) {
-                                                onToggleRevealNodeCredentials()
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("toggle_qr_secret_switch")
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "Credential fingerprint: ${config.deviceSecretFingerprint}. Raw secrets are never included in pairing QRs.",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
                         }
                     }
                 }

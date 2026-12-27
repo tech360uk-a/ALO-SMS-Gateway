@@ -1,8 +1,9 @@
 import { Body, Controller, Delete, ForbiddenException, Get, Param, Post } from '@nestjs/common';
-import { CurrentOrganizationId, CurrentUser } from '../common/auth';
+import { CurrentOrganizationId, CurrentUser, MembershipRoles } from '../common/auth';
 import { ApiKeysService } from './api-keys.service';
 
 @Controller('v1/api-keys')
+@MembershipRoles('OWNER', 'ADMIN')
 export class ApiKeysController {
   constructor(private readonly keys: ApiKeysService) {}
 

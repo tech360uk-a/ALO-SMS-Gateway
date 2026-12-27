@@ -51,7 +51,7 @@ export class AuthService {
       data: {
         email,
         name: dto.name,
-        passwordHash: hashPassword(dto.password),
+        passwordHash: await hashPassword(dto.password),
         role: UserRole.CUSTOMER,
       },
     });
@@ -82,7 +82,7 @@ export class AuthService {
   async login(emailRaw: string, password: string, ip?: string) {
     const email = emailRaw.toLowerCase().trim();
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || !user.isActive || !verifyPassword(password, user.passwordHash)) {
+    if (!user || !user.isActive || !(await verifyPassword(password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid email or password');
     }
     await this.prisma.user.update({

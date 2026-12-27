@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EncryptionVault, hmacSha256Hex, isValidHttpsUrl, randomHex } from '../common/security';
 import { QueuesService } from '../queues/queues.service';
 import { AuditService } from '../audit/audit.service';
+import { assertPublicWebhookUrl, requestPublicWebhook } from '../common/webhook-security';
 
 export const WEBHOOK_EVENTS = [
   'message.accepted',
@@ -52,6 +53,11 @@ export class WebhooksService {
     if (!name) throw new BadRequestException('Webhook name is required');
     if (!isValidHttpsUrl(url)) {
       throw new BadRequestException('Webhook URL must be a valid HTTPS URL without embedded credentials');
+    }
+    try {
+      await assertPublicWebhookUrl(url);
+    } catch {
+      throw new BadRequestException('Webhook hostname must resolve only to public IP addresses');
     }
     const events = this.validateEvents(input.events);
     const secret = randomHex(32);
@@ -99,6 +105,11 @@ export class WebhooksService {
     if (input.url !== undefined) {
       if (!isValidHttpsUrl(input.url)) {
         throw new BadRequestException('Webhook URL must be a valid HTTPS URL without embedded credentials');
+      }
+      try {
+        await assertPublicWebhookUrl(input.url);
+      } catch {
+        throw new BadRequestException('Webhook hostname must resolve only to public IP addresses');
       }
       data.url = input.url.trim();
     }
@@ -155,29 +166,26 @@ export class WebhooksService {
     const hook = await this.prisma.webhook.findUnique({ where: { id: webhookId } });
     if (!hook || !hook.isActive) return { success: false, httpStatus: null };
     const secret = hook.secretEnc ? safeDecrypt(this.vault, hook.secretEnc) : '';
-    const signature = secret ? hmacSha256Hex(secret, payload) : '';
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    // Version 2 binds the replay-protection timestamp to the exact body.
+    const signature = secret ? hmacSha256Hex(secret, `${timestamp}.${payload}`) : '';
     let httpStatus: number | null = null;
     let success = false;
     let note: string | undefined;
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10_000);
-      let res: Response;
-      try {
-        res = await fetch(hook.url, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-alo-event': eventType,
-            'x-alo-signature': `sha256=${signature}`,
-            'x-alo-attempt': String(attempt),
-          },
-          body: payload,
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timer);
-      }
+      await assertPublicWebhookUrl(hook.url);
+      const res = await requestPublicWebhook(hook.url, {
+        body: payload,
+        timeoutMs: 10_000,
+        headers: {
+          'content-type': 'application/json',
+          'x-alo-event': eventType,
+          'x-alo-signature': `sha256=${signature}`,
+          'x-alo-signature-version': '2',
+          'x-alo-timestamp': timestamp,
+          'x-alo-attempt': String(attempt),
+        },
+      });
       httpStatus = res.status;
       success = res.status >= 200 && res.status < 300;
       note = `HTTP ${res.status}`;

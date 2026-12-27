@@ -53,6 +53,14 @@ interface AloGatewayApiService {
         @Query("limit") limit: Int = 10
     ): Response<PollJobsResponse>
 
+    @GET("api/internal/communication/jobs/{jobId}")
+    suspend fun getJobStatus(
+        @Path("jobId") jobId: String,
+        @Header("Authorization") bearerToken: String,
+        @Header("X-ALO-Device-Id") deviceId: String,
+        @Header("X-Request-Id") requestId: String
+    ): Response<RemoteJobStatusResponse>
+
     @POST("api/internal/communication/jobs/{jobId}/status")
     suspend fun reportJobStatus(
         @Path("jobId") jobId: String,

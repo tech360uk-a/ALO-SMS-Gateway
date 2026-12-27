@@ -1,4 +1,5 @@
 *.iml
+*.tsbuildinfo
 .gradle
 .kotlin
 /local.properties
@@ -41,3 +42,6 @@ platform/**/.next/
 platform/**/dist/
 platform/**/*.db
 platform/**/*.db-journal
+
+# AI Studio exports can contain operator credentials and logs
+/public/assets/aistudio/

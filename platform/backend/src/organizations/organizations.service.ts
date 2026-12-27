@@ -28,11 +28,18 @@ export class OrganizationsService {
     minimum: MembershipRole = 'MEMBER',
     isSuperAdmin = false,
   ): Promise<MembershipRole> {
-    if (isSuperAdmin) return 'OWNER';
+    if (isSuperAdmin) {
+      const organization = await this.prisma.organization.findUnique({
+        where: { id: organizationId }, select: { isActive: true },
+      });
+      if (!organization?.isActive) throw new ForbiddenException('Organization is not active');
+      return 'OWNER';
+    }
     const m = await this.prisma.membership.findUnique({
       where: { userId_organizationId: { userId, organizationId } },
+      include: { organization: { select: { isActive: true } } },
     });
-    if (!m || !roleAtLeast(m.role, minimum)) {
+    if (!m?.organization.isActive || !roleAtLeast(m.role, minimum)) {
       throw new ForbiddenException('Insufficient organization membership/role');
     }
     return m.role;
@@ -53,7 +60,9 @@ export class OrganizationsService {
         },
       },
     });
-    return memberships.map((m) => ({ ...m.organization, membershipRole: m.role }));
+    return memberships
+      .filter((m) => m.organization.isActive)
+      .map((m) => ({ ...m.organization, membershipRole: m.role }));
   }
 
   async create(userId: string, name: string) {
@@ -78,7 +87,7 @@ export class OrganizationsService {
   }
 
   async getOne(userId: string, orgId: string, isSuperAdmin: boolean) {
-    await this.assertMembership(userId, orgId, 'MEMBER', isSuperAdmin);
+    await this.assertMembership(userId, orgId, 'VIEWER', isSuperAdmin);
     const org = await this.prisma.organization.findUnique({
       where: { id: orgId },
       include: { plan: true },
@@ -145,12 +154,31 @@ export class OrganizationsService {
     role: MembershipRole,
     isSuperAdmin: boolean,
   ) {
-    await this.assertMembership(actorId, orgId, 'ADMIN', isSuperAdmin);
+    const actorRole = await this.assertMembership(actorId, orgId, 'ADMIN', isSuperAdmin);
+    if (!['VIEWER', 'MEMBER', 'ADMIN', 'OWNER'].includes(role)) {
+      throw new BadRequestException('Invalid membership role');
+    }
+    if (!isSuperAdmin && actorRole === 'ADMIN' && ['ADMIN', 'OWNER'].includes(role)) {
+      throw new ForbiddenException('ADMIN cannot assign ADMIN or OWNER roles');
+    }
+    if (!isSuperAdmin && actorRole !== 'OWNER' && role === 'OWNER') {
+      throw new ForbiddenException('Only OWNER can assign the OWNER role');
+    }
     const user = await this.prisma.user.findUnique({
       where: { email: email.toLowerCase().trim() },
     });
     if (!user) {
       throw new NotFoundException('No registered user with that email; invite after they register');
+    }
+    const existing = await this.prisma.membership.findUnique({
+      where: { userId_organizationId: { userId: user.id, organizationId: orgId } },
+      select: { role: true },
+    });
+    if (!isSuperAdmin && existing?.role === 'OWNER' && actorRole !== 'OWNER') {
+      throw new ForbiddenException('Only OWNER can change an OWNER membership');
+    }
+    if (!isSuperAdmin && user.id === actorId && existing && existing.role !== role && actorRole !== 'OWNER') {
+      throw new ForbiddenException('A non-OWNER cannot change their own membership role');
     }
     const membership = await this.prisma.membership.upsert({
       where: { userId_organizationId: { userId: user.id, organizationId: orgId } },
@@ -175,7 +203,7 @@ export class OrganizationsService {
     memberUserId: string,
     isSuperAdmin: boolean,
   ) {
-    await this.assertMembership(actorId, orgId, 'ADMIN', isSuperAdmin);
+    const actorRole = await this.assertMembership(actorId, orgId, 'ADMIN', isSuperAdmin);
     if (actorId === memberUserId && !isSuperAdmin) {
       throw new BadRequestException('Transfer ownership before leaving');
     }
@@ -183,6 +211,9 @@ export class OrganizationsService {
       where: { userId_organizationId: { userId: memberUserId, organizationId: orgId } },
     });
     if (!target) throw new NotFoundException('Membership not found');
+    if (!isSuperAdmin && actorRole !== 'OWNER' && ['ADMIN', 'OWNER'].includes(target.role)) {
+      throw new ForbiddenException('Only OWNER can remove ADMIN or OWNER memberships');
+    }
     if (target.role === 'OWNER') {
       const owners = await this.prisma.membership.count({
         where: { organizationId: orgId, role: 'OWNER' },

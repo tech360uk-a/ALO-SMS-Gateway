@@ -1,8 +1,23 @@
 import {
-  Body, Controller, Get, Param, Post, Query, Req, UnauthorizedException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  UnauthorizedException,
 } from '@nestjs/common';
 import {
-  ApiKeyScopes, CurrentApiKey, CurrentDevice, CurrentOrganizationId, CurrentUser, DeviceAuth, Public,
+  ApiKeyScopes,
+  CurrentApiKey,
+  CurrentDevice,
+  CurrentOrganizationId,
+  CurrentUser,
+  DeviceAuth,
+  MembershipRoles,
+  Public,
 } from '../common/auth';
 import { constantTimeEqual, hmacSha256Hex } from '../common/security';
 import { MessagesService } from './messages.service';
@@ -32,7 +47,14 @@ function verifyStatusSignature(req: ReqLike, deviceId: string, jobId: string, st
   }
 }
 
-/** Android internal job endpoints. */
+function authenticatedDeviceId(requested: unknown, device: { id: string }): string {
+  const value = String(requested ?? '').trim();
+  if (value && value !== device.id) {
+    throw new ForbiddenException('Device ID does not match the authenticated device');
+  }
+  return device.id;
+}
+
 @Controller('api/internal/communication')
 export class InternalJobsController {
   constructor(private readonly messages: MessagesService) {}
@@ -44,11 +66,20 @@ export class InternalJobsController {
     @Query('deviceId') deviceIdQuery: string,
     @Query('limit') limitRaw: string,
   ) {
-    const deviceId = deviceIdQuery || device.id;
+    const deviceId = authenticatedDeviceId(deviceIdQuery, device);
     const limit = Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : 10;
     return this.messages
       .pollForDevice(device.organizationId, deviceId, limit)
       .then((jobs) => ({ ok: true, jobs, serverTime: Date.now() }));
+  }
+
+  @DeviceAuth()
+  @Get('jobs/:jobId')
+  async jobStatus(
+    @Param('jobId') jobId: string,
+    @CurrentDevice() device: { id: string; organizationId: string },
+  ) {
+    return this.messages.getDeviceJobStatus(device.organizationId, device.id, jobId);
   }
 
   @DeviceAuth()
@@ -59,9 +90,13 @@ export class InternalJobsController {
     @CurrentDevice() device: { id: string; organizationId: string },
     @Req() req: ReqLike,
   ) {
-    const deviceId = String(body?.deviceId ?? device.id);
+    const deviceId = authenticatedDeviceId(body?.deviceId, device);
     const status = String(body?.status ?? '');
     verifyStatusSignature(req, deviceId, jobId, status);
+    const bodyAttemptId = body?.attemptId == null ? undefined : String(body.attemptId);
+    if (bodyAttemptId && bodyAttemptId !== jobId) {
+      throw new ForbiddenException('Attempt ID must match the signed job ID');
+    }
     const updated = await this.messages.applyDeviceStatus({
       organizationId: device.organizationId,
       deviceId,
@@ -82,7 +117,7 @@ export class InternalJobsController {
   ) {
     const result = await this.messages.recordInbound({
       organizationId: device.organizationId,
-      deviceId: String(body?.deviceId ?? device.id),
+      deviceId: authenticatedDeviceId(body?.deviceId, device),
       messageId: String(body?.messageId ?? ''),
       from: String(body?.from ?? ''),
       body: String(body?.body ?? ''),
@@ -101,7 +136,6 @@ export class InternalJobsController {
 interface ApiKeyCtx { id: string }
 interface UserCtx { id: string }
 
-/** Public communication hub API (Android-compatible paths). */
 @Controller('api/communication/v1')
 export class PublicApiController {
   constructor(private readonly messages: MessagesService) {}
@@ -149,8 +183,8 @@ export class PublicApiController {
   }
 }
 
-/** Customer dashboard message APIs. */
 @Controller('v1')
+@MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')
 export class MessagesController {
   constructor(private readonly messages: MessagesService) {}
 
@@ -204,6 +238,7 @@ export class MessagesController {
     return this.messages.getOne(orgId, id);
   }
 
+  @ApiKeyScopes('sms:write')
   @Post('messages/cancel')
   cancel(
     @CurrentOrganizationId() orgId: string,

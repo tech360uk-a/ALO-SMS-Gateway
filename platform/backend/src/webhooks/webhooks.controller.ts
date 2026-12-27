@@ -1,16 +1,25 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
-import { CurrentOrganizationId, CurrentUser } from '../common/auth';
+import {
+  ApiKeyScopes,
+  CurrentOrganizationId,
+  CurrentUser,
+  MembershipRoles,
+} from '../common/auth';
 import { WebhooksService } from './webhooks.service';
 
 @Controller('v1/webhooks')
+@MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')
 export class WebhooksController {
   constructor(private readonly webhooks: WebhooksService) {}
 
+  @ApiKeyScopes('webhooks:read')
   @Get()
   list(@CurrentOrganizationId() orgId: string) {
     return this.webhooks.list(orgId);
   }
 
+  @ApiKeyScopes('webhooks:write')
+  @MembershipRoles('OWNER', 'ADMIN')
   @Post()
   create(
     @CurrentOrganizationId() orgId: string,
@@ -20,11 +29,14 @@ export class WebhooksController {
     return this.webhooks.create(orgId, user?.id ?? null, body);
   }
 
+  @ApiKeyScopes('webhooks:read')
   @Get(':id')
   getOne(@CurrentOrganizationId() orgId: string, @Param('id') id: string) {
     return this.webhooks.getOne(orgId, id);
   }
 
+  @ApiKeyScopes('webhooks:write')
+  @MembershipRoles('OWNER', 'ADMIN')
   @Patch(':id')
   update(
     @CurrentOrganizationId() orgId: string,
@@ -35,6 +47,8 @@ export class WebhooksController {
     return this.webhooks.update(orgId, user?.id ?? null, id, body);
   }
 
+  @ApiKeyScopes('webhooks:write')
+  @MembershipRoles('OWNER', 'ADMIN')
   @Delete(':id')
   remove(
     @CurrentOrganizationId() orgId: string,
@@ -44,6 +58,7 @@ export class WebhooksController {
     return this.webhooks.remove(orgId, user?.id ?? null, id);
   }
 
+  @ApiKeyScopes('webhooks:read')
   @Get(':id/deliveries')
   deliveries(@CurrentOrganizationId() orgId: string, @Param('id') id: string) {
     return this.webhooks.listDeliveries(orgId, id);

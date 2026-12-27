@@ -10,6 +10,8 @@ import { normalizePhone } from '../common/security';
 import { AuditService } from '../audit/audit.service';
 import { MessagesService } from '../messages/messages.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
+import { WhatsAppConsentService } from '../delivery/whatsapp-consent.service';
+import { SmartDeliveryRouter } from '../delivery/smart-delivery-router.service';
 
 @Injectable()
 export class CampaignsService {
@@ -18,6 +20,8 @@ export class CampaignsService {
     private readonly audit: AuditService,
     private readonly messages: MessagesService,
     private readonly webhooks: WebhooksService,
+    private readonly consent: WhatsAppConsentService,
+    private readonly delivery: SmartDeliveryRouter,
   ) {}
 
   // ---------- Contacts & groups ----------
@@ -73,42 +77,66 @@ export class CampaignsService {
   async createContact(
     organizationId: string,
     actorUserId: string | null,
-    input: { name?: string; phone: string; email?: string; groupId?: string | null; consentStatus?: string },
+    input: {
+      name?: string; phone: string; email?: string; groupId?: string | null;
+      consentStatus?: string; marketingConsentStatus?: string;
+      whatsappOptIn?: boolean; marketingOptIn?: boolean; smsFallbackAllowed?: boolean;
+      preferredChannel?: 'WHATSAPP' | 'OWN_SIM' | 'PAID_SMS' | null;
+    },
   ) {
     const phone = normalizePhone(input.phone ?? '');
     if (!phone) throw new BadRequestException('Invalid phone number (E.164 expected)');
     if (input.groupId) {
-      const group = await this.prisma.contactGroup.findFirst({
-        where: { id: input.groupId, organizationId },
-      });
+      const group = await this.prisma.contactGroup.findFirst({ where: { id: input.groupId, organizationId } });
       if (!group) throw new NotFoundException('Contact group not found');
     }
-    let consent: ConsentStatus = ConsentStatus.UNKNOWN;
-    if (input.consentStatus) {
-      const up = input.consentStatus.toUpperCase();
+    const parseConsent = (value?: string, field = 'consentStatus'): ConsentStatus => {
+      if (!value) return ConsentStatus.UNKNOWN;
+      const up = value.toUpperCase();
       if (!Object.values(ConsentStatus).includes(up as ConsentStatus)) {
-        throw new BadRequestException('Invalid consentStatus');
+        throw new BadRequestException(`Invalid ${field}`);
       }
-      consent = up as ConsentStatus;
-    }
+      return up as ConsentStatus;
+    };
+    const consent = parseConsent(input.consentStatus);
+    const marketingConsent = parseConsent(input.marketingConsentStatus, 'marketingConsentStatus');
+    const marketingOptIn = input.marketingOptIn ??
+      (input.marketingConsentStatus ? marketingConsent === ConsentStatus.OPTED_IN : undefined);
     const row = await this.prisma.contact.upsert({
       where: { organizationId_phone: { organizationId, phone } },
       create: {
         organizationId, phone, name: input.name ?? null,
         email: input.email ?? null, groupId: input.groupId ?? null, consentStatus: consent,
+        marketingConsentStatus: marketingConsent,
+        marketingConsentAt: marketingConsent === ConsentStatus.OPTED_IN ? new Date() : null,
       },
       update: {
         name: input.name ?? undefined, email: input.email ?? undefined,
         groupId: input.groupId ?? undefined,
         ...(input.consentStatus ? { consentStatus: consent } : {}),
+        ...(input.marketingConsentStatus ? {
+          marketingConsentStatus: marketingConsent,
+          marketingConsentAt: marketingConsent === ConsentStatus.OPTED_IN ? new Date() : null,
+        } : {}),
       },
+    });
+    await this.consent.update({
+      organizationId,
+      phone,
+      contactId: row.id,
+      whatsappOptIn: input.whatsappOptIn,
+      marketingOptIn,
+      smsFallbackAllowed: input.smsFallbackAllowed,
+      preferredChannel: input.preferredChannel,
+      actorUserId,
+      actorType: 'USER',
     });
     await this.audit.record({
       organizationId, userId: actorUserId, actorType: 'USER',
       action: 'contact.upsert', entityType: 'Contact', entityId: row.id,
       detail: `phone=${phone}`,
     });
-    return row;
+    return this.prisma.contact.findUnique({ where: { id: row.id } });
   }
 
   async importContacts(
@@ -245,8 +273,18 @@ export class CampaignsService {
     });
     await this.prisma.contact.updateMany({
       where: { organizationId, phone },
-      data: { consentStatus: ConsentStatus.OPTED_OUT },
+      data: { consentStatus: ConsentStatus.OPTED_OUT, marketingConsentStatus: ConsentStatus.OPTED_OUT },
     });
+    await this.consent.update({
+      organizationId,
+      phone,
+      whatsappOptIn: false,
+      marketingOptIn: false,
+      smsFallbackAllowed: false,
+      actorUserId,
+      actorType: 'USER',
+    });
+    await this.delivery.cancelRecipient(organizationId, phone, 'CONSENT_SUPPRESSED');
     await this.audit.record({
       organizationId, userId: actorUserId, actorType: 'USER',
       action: 'consent.suppress', entityType: 'Suppression', entityId: row.id,
@@ -301,6 +339,7 @@ export class CampaignsService {
       groupId?: string | null;
       body?: string | null;
       scheduledAt?: string | null;
+      isMarketing?: boolean;
     },
   ) {
     const name = (input.name ?? '').trim();
@@ -331,6 +370,7 @@ export class CampaignsService {
         templateId: input.templateId ?? null,
         groupId: input.groupId ?? null,
         body: input.templateId ? null : bodyText,
+        isMarketing: input.isMarketing === true,
         status: scheduledAt ? CampaignStatus.SCHEDULED : CampaignStatus.DRAFT,
         scheduledAt,
       },
@@ -377,6 +417,7 @@ export class CampaignsService {
         organizationId,
         ...(campaign.groupId ? { groupId: campaign.groupId } : {}),
         consentStatus: { not: ConsentStatus.OPTED_OUT },
+        ...(campaign.isMarketing ? { marketingConsentStatus: ConsentStatus.OPTED_IN } : {}),
       },
       orderBy: { createdAt: 'asc' },
     });
@@ -385,10 +426,18 @@ export class CampaignsService {
       select: { recipient: true },
     });
     const suppressedSet = new Set(suppressions.map((s) => s.recipient));
+    const marketingChannelRows = campaign.isMarketing
+      ? await this.prisma.recipientChannel.findMany({
+          where: { organizationId, marketingOptIn: true },
+          select: { phone: true },
+        })
+      : [];
+    const marketingPhones = new Set(marketingChannelRows.map((row) => row.phone));
 
     const usage = await this.messages.usage(organizationId);
     const remainingQuota = usage.monthlyQuotaRemaining;
-    const eligible = contacts.filter((c) => !suppressedSet.has(c.phone));
+    const eligible = contacts.filter((c) => !suppressedSet.has(c.phone) &&
+      (!campaign.isMarketing || (c.marketingConsentStatus === ConsentStatus.OPTED_IN && marketingPhones.has(c.phone))));
     const toCreate = eligible.slice(0, Math.max(remainingQuota, 0));
 
     await this.prisma.campaign.update({
@@ -407,6 +456,7 @@ export class CampaignsService {
           body: this.renderBody(bodyTemplate, contact),
           campaignId: id,
           contactId: contact.id,
+          messageType: campaign.isMarketing ? 'MARKETING' : 'CAMPAIGN',
           actorUserId,
         });
         created++;
@@ -485,9 +535,23 @@ export class CampaignsService {
     if (finished.includes(campaign.status)) {
       throw new BadRequestException('Campaign already finished');
     }
+    await this.delivery.cancelCampaign(organizationId, id);
+    // Also close any legacy queued rows that predate SmartDelivery records.
     await this.prisma.message.updateMany({
-      where: { organizationId, campaignId: id, status: 'QUEUED' },
-      data: { status: 'FAILED', failedAt: new Date(), errorCode: 'CAMPAIGN_CANCELLED' },
+      where: {
+        organizationId,
+        campaignId: id,
+        status: { in: ['QUEUED', 'ACCEPTED', 'ASSIGNED'] },
+        deliveryBlocked: false,
+      },
+      data: {
+        status: 'FAILED',
+        failedAt: new Date(),
+        errorCode: 'CAMPAIGN_CANCELLED',
+        deliveryBlocked: true,
+        assignedDeviceId: null,
+        assignedAt: null,
+      },
     });
     const updated = await this.prisma.campaign.update({
       where: { id }, data: { status: CampaignStatus.CANCELLED },

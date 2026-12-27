@@ -15,7 +15,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
 import { OtpModule } from './otp/otp.module';
 import { EmailModule } from './email/email.module';
 import { AdminModule } from './admin/admin.module';
-import { SmartDeliveryModule } from './smart-delivery/smart-delivery.module';
+import { DeliveryModule } from './delivery/delivery.module';
 import { AppController } from './app.controller';
 
 @Module({
@@ -44,7 +44,7 @@ import { AppController } from './app.controller';
     OtpModule,
     EmailModule,
     AdminModule,
-    SmartDeliveryModule,
+    DeliveryModule,
   ],
   controllers: [AppController],
   providers: [

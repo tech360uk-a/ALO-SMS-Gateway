@@ -40,6 +40,11 @@ interface SmsJobDao {
     @Query("DELETE FROM sms_jobs WHERE id = :id AND status = 'QUEUED'")
     suspend fun deleteById(id: String): Int
 
+    @Query("UPDATE sms_jobs SET status = 'CANCELLED', errorCode = :errorCode, " +
+        "errorMessage = :errorMessage, nextRetryAt = NULL, syncedToServer = 1 " +
+        "WHERE id = :id AND direction = 'REMOTE'")
+    suspend fun markRemoteCancelled(id: String, errorCode: String, errorMessage: String)
+
     @Query("DELETE FROM sms_jobs WHERE status = 'QUEUED'")
     suspend fun clearPendingQueuedJobs(): Int
 
@@ -48,6 +53,31 @@ interface SmsJobDao {
 
     @Query("SELECT * FROM sms_jobs WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): SmsJobEntity?
+
+    @Query("SELECT * FROM sms_jobs WHERE remoteJobId = :remoteJobId LIMIT 1")
+    suspend fun getByRemoteJobId(remoteJobId: String): SmsJobEntity?
+
+    /** Re-correlate a queued legacy row without changing its primary key or
+     *  overwriting an in-flight modem lifecycle. */
+    @Query("UPDATE sms_jobs SET remoteJobId = :remoteJobId, idempotencyKey = :idempotencyKey, " +
+        "recipient = :recipient, body = :body, segmentCount = :segmentCount, isUnicode = :isUnicode, " +
+        "simSubscriptionId = :simSubscriptionId, simSlotIndex = :simSlotIndex, priority = :priority, " +
+        "scheduledAt = :scheduledAt, campaignId = :campaignId, direction = 'REMOTE' " +
+        "WHERE id = :id AND status IN ('QUEUED', 'ACCEPTED')")
+    suspend fun updateRemoteCorrelation(
+        id: String,
+        remoteJobId: String,
+        idempotencyKey: String,
+        recipient: String,
+        body: String,
+        segmentCount: Int,
+        isUnicode: Boolean,
+        simSubscriptionId: Int?,
+        simSlotIndex: Int?,
+        priority: Int,
+        scheduledAt: Long?,
+        campaignId: String?,
+    ): Int
 
     @Query("SELECT * FROM sms_jobs WHERE idempotencyScope = :scope AND idempotencyKey = :key LIMIT 1")
     suspend fun getByScopedIdempotencyKey(scope: String, key: String): SmsJobEntity?

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ApiError, apiGet, clearSession, getToken, type MeResponse } from './api';
+import { ApiError, apiGet, clearSession, type MeResponse } from './api';
 
 export function useMe(): { me: MeResponse | null; error: string | null; loading: boolean } {
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -11,15 +11,11 @@ export function useMe(): { me: MeResponse | null; error: string | null; loading:
   const router = useRouter();
 
   useEffect(() => {
-    if (!getToken()) {
-      router.replace('/login');
-      return;
-    }
     apiGet<MeResponse>('/v1/auth/me')
       .then(setMe)
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) {
-          clearSession();
+          void clearSession();
           router.replace('/login');
         } else {
           setError(err instanceof Error ? err.message : 'Failed to load profile');

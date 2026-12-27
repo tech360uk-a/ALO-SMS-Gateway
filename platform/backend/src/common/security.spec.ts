@@ -35,16 +35,21 @@ describe('security helpers', () => {
     expect(sig).not.toBe(hmacSha256Hex('secret', 'device1:124:heartbeat'));
   });
 
-  it('password scrypt round-trips', () => {
-    const stored = hashPassword('correct horse battery staple');
-    expect(verifyPassword('correct horse battery staple', stored)).toBe(true);
-    expect(verifyPassword('wrong', stored)).toBe(false);
-    expect(verifyPassword('anything', 'not-a-hash')).toBe(false);
+  it('password scrypt round-trips asynchronously', async () => {
+    const stored = await hashPassword('correct horse battery staple');
+    expect(await verifyPassword('correct horse battery staple', stored)).toBe(true);
+    expect(await verifyPassword('wrong', stored)).toBe(false);
+    expect(await verifyPassword('anything', 'not-a-hash')).toBe(false);
   });
 
-  it('normalizes E.164 phones and rejects invalid input', () => {
+  it('normalizes equivalent phone forms to one E.164 identity', () => {
     expect(normalizePhone('+880 1711-000101')).toBe('+8801711000101');
-    expect(normalizePhone('8801711000101')).toBe('8801711000101');
+    expect(normalizePhone('8801711000101')).toBe('+8801711000101');
+    expect(normalizePhone('01711000101')).toBe('+8801711000101');
+    expect(normalizePhone('1711000101')).toBe('+8801711000101');
+    expect(normalizePhone('00880 1711 000101')).toBe('+8801711000101');
+    expect(normalizePhone('+1 415 555 2671')).toBe('+14155552671');
+    expect(normalizePhone('4155552671')).toBeNull();
     expect(normalizePhone('0123')).toBeNull();
     expect(normalizePhone('')).toBeNull();
     expect(normalizePhone('not-a-phone')).toBeNull();
@@ -71,22 +76,21 @@ describe('security helpers', () => {
 });
 
 describe('RateLimitService', () => {
-  it('allows up to max and blocks beyond within window', () => {
+  it('allows up to max and blocks beyond within window', async () => {
     const svc = new RateLimitService();
     const t0 = 1_000_000;
-    expect(svc.tryAcquire('k', 3, 1000, t0)).toBe(true);
-    expect(svc.tryAcquire('k', 3, 1000, t0 + 10)).toBe(true);
-    expect(svc.tryAcquire('k', 3, 1000, t0 + 20)).toBe(true);
-    expect(svc.tryAcquire('k', 3, 1000, t0 + 30)).toBe(false);
-    // window expires
-    expect(svc.tryAcquire('k', 3, 1000, t0 + 1001)).toBe(true);
+    expect(await svc.tryAcquire('k', 3, 1000, t0)).toBe(true);
+    expect(await svc.tryAcquire('k', 3, 1000, t0 + 10)).toBe(true);
+    expect(await svc.tryAcquire('k', 3, 1000, t0 + 20)).toBe(true);
+    expect(await svc.tryAcquire('k', 3, 1000, t0 + 30)).toBe(false);
+    expect(await svc.tryAcquire('k', 3, 1000, t0 + 1001)).toBe(true);
   });
 
-  it('reset clears the window', () => {
+  it('reset clears the window', async () => {
     const svc = new RateLimitService();
-    expect(svc.tryAcquire('k', 1, 10_000, 0)).toBe(true);
-    expect(svc.tryAcquire('k', 1, 10_000, 1)).toBe(false);
-    svc.reset('k');
-    expect(svc.tryAcquire('k', 1, 10_000, 2)).toBe(true);
+    expect(await svc.tryAcquire('k', 1, 10_000, 0)).toBe(true);
+    expect(await svc.tryAcquire('k', 1, 10_000, 1)).toBe(false);
+    await svc.reset('k');
+    expect(await svc.tryAcquire('k', 1, 10_000, 2)).toBe(true);
   });
 });

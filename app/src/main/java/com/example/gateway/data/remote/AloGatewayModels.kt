@@ -24,7 +24,8 @@ data class EnrollDeviceRequest(
     val manufacturer: String,
     val androidVersion: String,
     val appVersion: String,
-    val sims: List<SimTelemetryDto>
+    val sims: List<SimTelemetryDto>,
+    val recovery: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -105,6 +106,8 @@ data class ApiAckResponse(
 @JsonClass(generateAdapter = true)
 data class RemoteSmsJobDto(
     val jobId: String,
+    val messageId: String? = null,
+    val attemptId: String? = null,
     val idempotencyKey: String? = null,
     val to: String,
     val message: String,
@@ -122,6 +125,17 @@ data class PollJobsResponse(
     val jobs: List<RemoteSmsJobDto> = emptyList(),
     val serverTime: Long? = null,
     val message: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteJobStatusResponse(
+    val ok: Boolean = false,
+    val jobId: String? = null,
+    val messageId: String? = null,
+    val attemptId: String? = null,
+    val status: String? = null,
+    val deliveryBlocked: Boolean = false,
+    val deliveryChannel: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -179,13 +193,15 @@ data class SendEmailApiRequest(
 data class SendOtpApiRequest(
     val recipient: String,
     val channel: String = "sms",
-    val length: Int = 6
+    val length: Int = 6,
+    val idempotencyKey: String? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class VerifyOtpApiRequest(
     val recipient: String,
-    val code: String
+    val code: String,
+    val channel: String = "sms"
 )
 
 @JsonClass(generateAdapter = true)
@@ -196,7 +212,10 @@ data class PublicApiResponse(
     val status: String? = null,
     val verified: Boolean? = null,
     val message: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val deliveryStatus: String? = null,
+    val channel: String? = null,
+    val expiresAt: String? = null
 )
 
 @JsonClass(generateAdapter = true)

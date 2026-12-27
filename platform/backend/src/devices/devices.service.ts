@@ -1,13 +1,18 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { DeviceStatus, Prisma } from '@prisma/client';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { PrismaService } from '../prisma/prisma.service';
 import { EncryptionVault, randomHex, sha256Hex } from '../common/security';
+import { RateLimitService } from '../common/rate-limit';
 import { AuditService } from '../audit/audit.service';
 
 export interface SimTelemetryInput {
@@ -24,6 +29,13 @@ export interface SimTelemetryInput {
 
 export const DEVICE_TOKEN_TTL_MS = 90 * 24 * 3600_000;
 export const PAIRING_TTL_MS = 10 * 60_000;
+const DEVICE_ID = /^[A-Za-z0-9_-]{8,128}$/;
+
+interface ConsumedEnrollmentToken {
+  organizationId: string;
+  deviceId: string | null;
+  recovery: boolean;
+}
 
 @Injectable()
 export class DevicesService {
@@ -31,6 +43,7 @@ export class DevicesService {
     private readonly prisma: PrismaService,
     private readonly vault: EncryptionVault,
     private readonly audit: AuditService,
+    private readonly rateLimit: RateLimitService,
   ) {}
 
   devicePolicy() {
@@ -42,49 +55,91 @@ export class DevicesService {
     };
   }
 
-  /** Resolve an enrollment/pairing token to its organization and consume it.
-   *  Accepts either an org EnrollmentToken or a QR PairingSession token. */
-  private async consumeEnrollmentToken(token: string): Promise<string> {
-    if (!token || token.length < 8) {
+  private async consume(
+    key: string,
+    max: number,
+    windowMs: number,
+  ): Promise<void> {
+    if (!(await this.rateLimit.tryAcquire(key, max, windowMs))) {
+      throw new HttpException('Rate limit exceeded', HttpStatus.TOO_MANY_REQUESTS);
+    }
+  }
+
+  /** Atomically consume a pairing/enrollment token and bind it to one device. */
+  private async consumeEnrollmentToken(
+    token: string,
+    deviceId: string,
+  ): Promise<ConsumedEnrollmentToken> {
+    if (!token || token.length < 8 || token.length > 256) {
       throw new UnauthorizedException('Invalid enrollment token');
     }
     const hash = sha256Hex(token);
     const now = new Date();
+    await this.consume(`enroll:${hash.slice(0, 32)}`, 20, 3600_000);
+
     const pairing = await this.prisma.pairingSession.findUnique({ where: { tokenHash: hash } });
     if (pairing) {
-      if (pairing.consumedAt || pairing.expiresAt.getTime() < now.getTime()) {
+      if (pairing.deviceId && pairing.deviceId !== deviceId) {
+        throw new UnauthorizedException('Pairing token is bound to another device');
+      }
+      const consumed = await this.prisma.pairingSession.updateMany({
+        where: {
+          id: pairing.id,
+          consumedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { consumedAt: now, deviceId },
+      });
+      if (consumed.count !== 1) {
         throw new UnauthorizedException('Pairing token expired or already used');
       }
-      await this.prisma.pairingSession.update({
-        where: { id: pairing.id },
-        data: { consumedAt: now },
-      });
-      return pairing.organizationId;
+      return { organizationId: pairing.organizationId, deviceId, recovery: false };
     }
+
     const enrollment = await this.prisma.enrollmentToken.findUnique({ where: { tokenHash: hash } });
-    if (
-      enrollment &&
-      enrollment.isActive &&
-      !enrollment.consumedAt &&
-      (!enrollment.expiresAt || enrollment.expiresAt.getTime() >= now.getTime())
-    ) {
-      await this.prisma.enrollmentToken.update({
-        where: { id: enrollment.id },
-        data: { consumedAt: now, isActive: false },
+    if (enrollment) {
+      if (enrollment.deviceId && enrollment.deviceId !== deviceId) {
+        throw new UnauthorizedException('Enrollment token is bound to another device');
+      }
+      const consumed = await this.prisma.enrollmentToken.updateMany({
+        where: {
+          id: enrollment.id,
+          isActive: true,
+          consumedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        data: {
+          consumedAt: now,
+          isActive: false,
+          deviceId: enrollment.deviceId ?? deviceId,
+        },
       });
-      return enrollment.organizationId;
+      if (consumed.count !== 1) {
+        throw new UnauthorizedException('Enrollment token expired or already used');
+      }
+      return {
+        organizationId: enrollment.organizationId,
+        deviceId: enrollment.deviceId ?? deviceId,
+        recovery: enrollment.recovery,
+      };
     }
     throw new UnauthorizedException('Invalid enrollment token');
   }
 
   private async upsertSims(deviceId: string, sims: SimTelemetryInput[] | undefined) {
     for (const s of sims ?? []) {
+      if (!Number.isInteger(s.subscriptionId) || s.subscriptionId < 0 || s.subscriptionId > 1_000_000) {
+        throw new BadRequestException('Invalid SIM subscription ID');
+      }
+      if (!Number.isInteger(s.slotIndex) || s.slotIndex < 0 || s.slotIndex > 1_000) {
+        throw new BadRequestException('Invalid SIM slot index');
+      }
       await this.prisma.simInfo.upsert({
         where: { deviceId_subscriptionId: { deviceId, subscriptionId: s.subscriptionId } },
         create: {
           deviceId,
           subscriptionId: s.subscriptionId,
-          slotIndex: s.slotIndex ?? 0,
+          slotIndex: s.slotIndex,
           carrierName: s.carrierName ?? null,
           countryIso: s.countryIso ?? null,
           mccMnc: s.mccMnc ?? null,
@@ -94,7 +149,7 @@ export class DevicesService {
           signalDbm: s.signalDbm ?? null,
         },
         update: {
-          slotIndex: s.slotIndex ?? 0,
+          slotIndex: s.slotIndex,
           carrierName: s.carrierName ?? null,
           countryIso: s.countryIso ?? null,
           mccMnc: s.mccMnc ?? null,
@@ -115,11 +170,15 @@ export class DevicesService {
     manufacturer?: string;
     androidVersion?: string;
     appVersion?: string;
+    recovery?: boolean;
     sims?: SimTelemetryInput[];
   }) {
     const deviceId = (input.deviceId ?? '').trim();
-    if (!deviceId) throw new BadRequestException('deviceId is required');
-    const organizationId = await this.consumeEnrollmentToken(input.enrollmentToken);
+    if (!DEVICE_ID.test(deviceId)) {
+      throw new BadRequestException('deviceId must be 8–128 safe characters');
+    }
+    const consumed = await this.consumeEnrollmentToken(input.enrollmentToken, deviceId);
+    const organizationId = consumed.organizationId;
     const org = await this.prisma.organization.findUnique({
       where: { id: organizationId },
       include: { plan: true },
@@ -130,7 +189,45 @@ export class DevicesService {
     if (existing && existing.organizationId !== organizationId) {
       throw new ForbiddenException('Device is already bound to another organization');
     }
-    if (!existing) {
+    const explicitRecovery = Boolean(
+      existing &&
+      input.recovery &&
+      consumed.recovery &&
+      consumed.deviceId === deviceId,
+    );
+    if (existing && !explicitRecovery) {
+      await this.audit.record({
+        organizationId,
+        actorType: 'DEVICE',
+        action: 'device.enroll_conflict',
+        entityType: 'Device',
+        entityId: deviceId,
+      });
+      throw new ConflictException(
+        'Device is already enrolled; use a device-bound recovery token',
+      );
+    }
+
+    const deviceToken = randomHex(32);
+    const deviceSecret = randomHex(32);
+    const tokenExpiresAt = new Date(Date.now() + DEVICE_TOKEN_TTL_MS);
+    const data = {
+      name: input.deviceName?.trim() || deviceId,
+      model: input.model ?? null,
+      manufacturer: input.manufacturer ?? null,
+      androidVersion: input.androidVersion ?? null,
+      appVersion: input.appVersion ?? null,
+      status: DeviceStatus.ACTIVE,
+      deviceTokenHash: sha256Hex(deviceToken),
+      deviceSecretEnc: this.vault.encrypt(deviceSecret),
+      tokenExpiresAt,
+      lastHeartbeatAt: new Date(),
+    };
+
+    let device;
+    if (existing) {
+      device = await this.prisma.device.update({ where: { id: deviceId }, data });
+    } else {
       const maxDevices = org.plan?.maxDevices ?? 5;
       const count = await this.prisma.device.count({
         where: { organizationId, status: { not: DeviceStatus.REVOKED } },
@@ -138,45 +235,22 @@ export class DevicesService {
       if (count >= maxDevices) {
         throw new ForbiddenException(`Plan allows at most ${maxDevices} devices`);
       }
+      try {
+        device = await this.prisma.device.create({
+          data: { id: deviceId, organizationId, ...data },
+        });
+      } catch (err) {
+        if (err instanceof PrismaClientKnownRequestError && err.code === 'P2002') {
+          throw new ConflictException('Device is already enrolled');
+        }
+        throw err;
+      }
     }
-
-    const deviceToken = randomHex(32);
-    const deviceSecret = randomHex(32);
-    const tokenExpiresAt = new Date(Date.now() + DEVICE_TOKEN_TTL_MS);
-    const device = await this.prisma.device.upsert({
-      where: { id: deviceId },
-      create: {
-        id: deviceId,
-        organizationId,
-        name: input.deviceName || deviceId,
-        model: input.model ?? null,
-        manufacturer: input.manufacturer ?? null,
-        androidVersion: input.androidVersion ?? null,
-        appVersion: input.appVersion ?? null,
-        status: DeviceStatus.ACTIVE,
-        deviceTokenHash: sha256Hex(deviceToken),
-        deviceSecretEnc: this.vault.encrypt(deviceSecret),
-        tokenExpiresAt,
-        lastHeartbeatAt: new Date(),
-      },
-      update: {
-        name: input.deviceName || deviceId,
-        model: input.model ?? null,
-        manufacturer: input.manufacturer ?? null,
-        androidVersion: input.androidVersion ?? null,
-        appVersion: input.appVersion ?? null,
-        status: DeviceStatus.ACTIVE,
-        deviceTokenHash: sha256Hex(deviceToken),
-        deviceSecretEnc: this.vault.encrypt(deviceSecret),
-        tokenExpiresAt,
-        lastHeartbeatAt: new Date(),
-      },
-    });
     await this.upsertSims(device.id, input.sims);
     await this.audit.record({
       organizationId,
       actorType: 'DEVICE',
-      action: 'device.enroll',
+      action: explicitRecovery ? 'device.recovery.completed' : 'device.enroll',
       entityType: 'Device',
       entityId: device.id,
       detail: `model=${input.model ?? ''}`,
@@ -190,7 +264,7 @@ export class DevicesService {
       tokenExpiresAt: tokenExpiresAt.getTime(),
       status: device.status,
       policy: this.devicePolicy(),
-      message: 'Device enrolled',
+      message: explicitRecovery ? 'Device recovery completed' : 'Device enrolled',
     };
   }
 
@@ -206,10 +280,15 @@ export class DevicesService {
       sims?: SimTelemetryInput[];
     },
   ) {
+    await this.consume(`heartbeat:${deviceId}`, 120, 60_000);
     const device = await this.prisma.device.findFirst({
       where: { id: deviceId, organizationId },
+      include: { organization: true },
     });
     if (!device) throw new NotFoundException('Device not found');
+    if (device.status !== DeviceStatus.ACTIVE || !device.organization.isActive) {
+      throw new UnauthorizedException('Device or organization is not active');
+    }
     await this.prisma.device.update({
       where: { id: device.id },
       data: {
@@ -227,7 +306,7 @@ export class DevicesService {
     });
     return {
       ok: true,
-      status: device.status === DeviceStatus.REVOKED ? 'REVOKED' : device.status,
+      status: device.status,
       pendingJobsCount,
       policy: this.devicePolicy(),
       serverTime: Date.now(),
@@ -236,9 +315,13 @@ export class DevicesService {
   }
 
   async rotateToken(deviceId: string, organizationId: string, reason?: string) {
-    const device = await this.prisma.device.findFirst({ where: { id: deviceId, organizationId } });
-    if (!device || device.status === DeviceStatus.REVOKED) {
-      throw new NotFoundException('Device not found or revoked');
+    await this.consume(`rotate:${deviceId}`, 10, 60_000);
+    const device = await this.prisma.device.findFirst({
+      where: { id: deviceId, organizationId },
+      include: { organization: true },
+    });
+    if (!device || device.status !== DeviceStatus.ACTIVE || !device.organization.isActive) {
+      throw new NotFoundException('Active device not found');
     }
     const deviceToken = randomHex(32);
     const deviceSecret = randomHex(32);
@@ -257,7 +340,7 @@ export class DevicesService {
       action: 'device.token.rotate',
       entityType: 'Device',
       entityId: device.id,
-      detail: reason ? `reason=${reason}` : undefined,
+      detail: reason ? `reason=${String(reason).slice(0, 100)}` : undefined,
     });
     return {
       ok: true,
@@ -281,16 +364,14 @@ export class DevicesService {
       action: 'device.revoke',
       entityType: 'Device',
       entityId: device.id,
-      detail: reason ? `reason=${reason} by=${actor}` : `by=${actor}`,
+      detail: reason ? `reason=${String(reason).slice(0, 100)} by=${actor}` : `by=${actor}`,
     });
     return { ok: true, status: 'REVOKED', message: 'Device revoked' };
   }
 
-  // ---- Dashboard-facing helpers ----
-
   listDevices(organizationId: string) {
     if (!organizationId) {
-      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+      throw new BadRequestException('Organization context required');
     }
     return this.prisma.device.findMany({
       where: { organizationId },
@@ -309,7 +390,12 @@ export class DevicesService {
     return safe;
   }
 
-  async setStatus(organizationId: string, id: string, status: DeviceStatus, actorId: string) {
+  async setStatus(
+    organizationId: string,
+    id: string,
+    status: DeviceStatus,
+    actorId: string | null,
+  ) {
     const device = await this.prisma.device.findFirst({ where: { id, organizationId } });
     if (!device) throw new NotFoundException('Device not found');
     const data: Prisma.DeviceUpdateInput =
@@ -318,38 +404,45 @@ export class DevicesService {
         : { status };
     const updated = await this.prisma.device.update({ where: { id }, data });
     await this.audit.record({
-      organizationId, userId: actorId, actorType: 'USER',
-      action: `device.${status.toLowerCase()}`, entityType: 'Device', entityId: id,
+      organizationId,
+      userId: actorId,
+      actorType: actorId ? 'USER' : 'API_KEY',
+      action: `device.${status.toLowerCase()}`,
+      entityType: 'Device',
+      entityId: id,
     });
     const { deviceSecretEnc: _s, deviceTokenHash: _t, ...safe } = updated;
     return safe;
   }
 
-  /** Create a short-lived, single-use QR pairing session. The plaintext token
-   *  is returned once and encoded only in the QR payload for the phone. */
-  async createPairingSession(organizationId: string, actorUserId: string | null, label?: string) {
-    if (!organizationId) {
-      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+  async createPairingSession(
+    organizationId: string,
+    actorUserId: string | null,
+    label?: string,
+    deviceId?: string,
+  ) {
+    await this.consume(`pairing:${organizationId}`, 10, 3600_000);
+    if (deviceId) {
+      const device = await this.prisma.device.findFirst({
+        where: { id: deviceId, organizationId },
+        select: { id: true },
+      });
+      if (!device) throw new BadRequestException('Device not found in this organization');
     }
     const token = randomHex(24);
     const expiresAt = new Date(Date.now() + PAIRING_TTL_MS);
     const row = await this.prisma.pairingSession.create({
-      data: {
-        organizationId,
-        tokenHash: sha256Hex(token),
-        expiresAt,
-        createdById: actorUserId,
-      },
+      data: { organizationId, tokenHash: sha256Hex(token), expiresAt, createdById: actorUserId, deviceId: deviceId ?? null },
     });
     await this.audit.record({
-      organizationId, userId: actorUserId, actorType: 'USER',
+      organizationId, userId: actorUserId, actorType: actorUserId ? 'USER' : 'API_KEY',
       action: 'device.pairing_session.create', entityType: 'PairingSession', entityId: row.id,
-      detail: label ? `label=${label}` : undefined,
+      detail: label ? `label=${String(label).slice(0, 100)}` : undefined,
     });
     return {
       id: row.id,
       pairingToken: token,
-      expiresAt: expiresAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
       expiresInSeconds: Math.round(PAIRING_TTL_MS / 1000),
     };
   }
@@ -358,9 +451,31 @@ export class DevicesService {
     organizationId: string,
     label: string | undefined,
     expiresAtIso: string | undefined,
+    deviceId?: string,
+    recovery = false,
   ) {
-    if (!organizationId) {
-      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    await this.consume(`enrollment-token:${organizationId}`, 10, 3600_000);
+    let expiresAt: Date | null = null;
+    if (expiresAtIso) {
+      expiresAt = new Date(expiresAtIso);
+      if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+        throw new BadRequestException('expiresAt must be a future valid date');
+      }
+      if (expiresAt.getTime() > Date.now() + 24 * 3600_000) {
+        throw new BadRequestException('Enrollment tokens expire within 24 hours');
+      }
+    } else {
+      expiresAt = new Date(Date.now() + PAIRING_TTL_MS);
+    }
+    if (recovery && !deviceId) {
+      throw new BadRequestException('Recovery tokens must be bound to a device ID');
+    }
+    if (deviceId) {
+      const device = await this.prisma.device.findFirst({
+        where: { id: deviceId, organizationId },
+        select: { id: true },
+      });
+      if (!device) throw new BadRequestException('Device not found in this organization');
     }
     const token = randomHex(32);
     const row = await this.prisma.enrollmentToken.create({
@@ -368,20 +483,21 @@ export class DevicesService {
         organizationId,
         tokenHash: sha256Hex(token),
         label: label ?? null,
-        expiresAt: expiresAtIso ? new Date(expiresAtIso) : null,
+        deviceId: deviceId ?? null,
+        recovery,
+        expiresAt,
       },
     });
     await this.audit.record({
-      organizationId, actorType: 'USER',
-      action: 'device.enrollment_token.create', entityType: 'EnrollmentToken', entityId: row.id,
+      organizationId, actorType: 'API_KEY', action: 'device.enrollment_token.create',
+      entityType: 'EnrollmentToken', entityId: row.id,
+      detail: recovery ? 'recovery=true' : undefined,
     });
     return { id: row.id, enrollmentToken: token, expiresAt: row.expiresAt };
   }
 
   async listPairingSessions(organizationId: string) {
-    if (!organizationId) {
-      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
-    }
+    if (!organizationId) throw new BadRequestException('Organization context required');
     return this.prisma.pairingSession.findMany({
       where: { organizationId },
       orderBy: { createdAt: 'desc' },

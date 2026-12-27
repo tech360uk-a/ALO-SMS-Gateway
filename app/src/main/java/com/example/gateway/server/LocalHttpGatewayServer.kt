@@ -5,10 +5,8 @@ import com.example.gateway.data.local.AuditLogEntity
 import com.example.gateway.data.local.AuditSeverity
 import com.example.gateway.data.local.SmsJobEntity
 import com.example.gateway.data.local.SmsJobStatus
-import com.example.gateway.otp.ZeroCostOtpRouter
 import com.example.gateway.security.E2eeCipher
 import com.example.gateway.security.GatewayPreferencesStore
-import com.example.gateway.sms.SmsDispatcher
 import com.example.gateway.sms.SmsSegmentCalculator
 import com.example.gateway.telemetry.DeviceTelemetryCollector
 import kotlinx.coroutines.CoroutineScope
@@ -43,8 +41,7 @@ class LocalHttpGatewayServer(
     private val prefsStore: GatewayPreferencesStore,
     private val crypto: com.example.gateway.security.KeystoreCryptoManager,
     private val telemetryCollector: DeviceTelemetryCollector,
-    private val smsDispatcher: SmsDispatcher,
-    private val zeroCostOtpRouter: ZeroCostOtpRouter,
+    private val centralDeliveryForwarder: CentralDeliveryForwarder,
     private val controlCenterHandler: ControlCenterHttpHandler
 ) {
     private data class AuthPrincipal(
@@ -441,33 +438,41 @@ class LocalHttpGatewayServer(
                     writeJson(output, 403, errorJson("Company scope mismatch"))
                     return
                 }
-                val phone = json.optString("phone", json.optString("to", ""))
-                val email = json.optString("email", "")
-                val preferWhatsApp = json.optBoolean("preferWhatsApp", true)
-                val otpRes = zeroCostOtpRouter.dispatchFreeOtp(
-                    companyCode = companyCode,
-                    recipientPhone = phone,
-                    recipientEmail = email,
-                    preferWhatsApp = preferWhatsApp,
-                    customBrandName = prj?.name.orEmpty(),
-                    projectId = prj?.id.orEmpty(),
-                    organizationId = if (prj == null) "" else principal.organizationId
-                )
-                if (otpRes.isSuccess) {
-                    val out = otpRes.getOrThrow()
-                    writeJson(output, 202, JSONObject().apply {
-                        put("ok", true)
-                        put("privateInternalOnly", true)
-                        put("cost", 0)
-                        put("challengeId", out.challengeId)
-                        put("companyCode", out.companyCode)
-                        put("channelUsed", out.channelUsed)
-                        put("senderAddress", out.senderAddress)
-                        put("deliveryNote", out.deliveryNote)
-                        put("expiresAt", out.expiresAt)
-                    })
-                } else {
-                    writeJson(output, 422, errorJson(otpRes.exceptionOrNull()?.message ?: "OTP waterfall failed"))
+                val phone = json.optString("phone", json.optString("to", "")).trim()
+                val email = json.optString("email", "").trim()
+                val recipient = phone.ifBlank { email }
+                if (recipient.isBlank()) {
+                    writeJson(output, 400, errorJson("A recipient phone or email is required"))
+                    return
+                }
+                val channel = if (phone.isNotBlank()) "sms" else "email"
+                val idempotencyKey = json.optString("idempotencyKey", json.optString("requestId", ""))
+                    .ifBlank { "otp-${UUID.randomUUID()}" }
+                try {
+                    val result = centralDeliveryForwarder.sendOtp(
+                        expectedOrganizationId = principal.organizationId,
+                        recipient = recipient,
+                        channel = channel,
+                        idempotencyKey = idempotencyKey,
+                    )
+                    val response = result.body
+                    if (result.isAccepted) {
+                        writeJson(output, 202, JSONObject().apply {
+                            put("ok", true)
+                            put("privateInternalOnly", true)
+                            put("challengeId", response.requestId ?: response.messageId ?: JSONObject.NULL)
+                            put("companyCode", companyCode)
+                            put("channelUsed", response.channel ?: JSONObject.NULL)
+                            put("deliveryStatus", response.deliveryStatus ?: response.status ?: JSONObject.NULL)
+                            put("deliveryNote", response.message ?: JSONObject.NULL)
+                            put("expiresAt", response.expiresAt ?: JSONObject.NULL)
+                        })
+                    } else {
+                        writeJson(output, centralErrorStatus(result.httpStatus),
+                            errorJson(response.error ?: response.message ?: "Central OTP request failed"))
+                    }
+                } catch (ex: CentralDeliveryException) {
+                    writeJson(output, ex.httpStatus, errorJson(ex.message ?: "Central OTP request failed"))
                 }
             }
 
@@ -486,17 +491,38 @@ class LocalHttpGatewayServer(
                     writeJson(output, 403, errorJson("Company scope mismatch"))
                     return
                 }
-                val recipient = json.optString("recipient", json.optString("phone", json.optString("email", "")))
-                val code = json.optString("code", "")
-                val verify = zeroCostOtpRouter.verifyOtp(recipient, code, company,
-                    principal.project?.id.orEmpty(), if (principal.isMasterKey) "" else principal.organizationId)
-                writeJson(output, if (verify.verified) 200 else 400, JSONObject().apply {
-                    put("ok", verify.verified)
-                    put("verified", verify.verified)
-                    put("challengeId", verify.challengeId ?: JSONObject.NULL)
-                    put("companyCode", verify.companyCode ?: JSONObject.NULL)
-                    put("message", verify.message)
-                })
+                val recipient = json.optString(
+                    "recipient", json.optString("phone", json.optString("email", ""))
+                ).trim()
+                val code = json.optString("code", "").trim()
+                if (recipient.isBlank() || code.isBlank()) {
+                    writeJson(output, 400, errorJson("Recipient and verification code are required"))
+                    return
+                }
+                val channel = json.optString("channel", if (recipient.contains('@')) "email" else "sms")
+                try {
+                    val result = centralDeliveryForwarder.verifyOtp(
+                        expectedOrganizationId = principal.organizationId,
+                        recipient = recipient,
+                        code = code,
+                        channel = channel,
+                    )
+                    val response = result.body
+                    if (result.isAccepted && response.verified == true) {
+                        writeJson(output, 200, JSONObject().apply {
+                            put("ok", true)
+                            put("verified", true)
+                            put("challengeId", response.requestId ?: JSONObject.NULL)
+                            put("companyCode", company)
+                            put("message", response.message ?: "Code verified")
+                        })
+                    } else {
+                        writeJson(output, centralVerifyErrorStatus(result.httpStatus),
+                            errorJson(response.error ?: response.message ?: "OTP verification failed"))
+                    }
+                } catch (ex: CentralDeliveryException) {
+                    writeJson(output, ex.httpStatus, errorJson(ex.message ?: "Central OTP verification failed"))
+                }
             }
 
             method == "POST" && path == "/v1/messages/send" -> {
@@ -531,12 +557,20 @@ class LocalHttpGatewayServer(
                     return
                 }
                 val results = JSONArray()
+                var firstErrorStatus: Int? = null
                 for (i in 0 until items.length()) {
-                    val item = items.optJSONObject(i) ?: continue
-                    val (_, resJson) = enqueueAndDispatchFromJson(item, principal)
+                    val item = items.optJSONObject(i)
+                    if (item == null) {
+                        writeJson(output, 400, errorJson("Every bulk item must be a JSON object"))
+                        return
+                    }
+                    val (status, resJson) = enqueueAndDispatchFromJson(item, principal)
+                    if (status !in 200..299 && firstErrorStatus == null) firstErrorStatus = status
                     results.put(resJson)
                 }
-                writeJson(output, 202, JSONObject().put("ok", true).put("results", results))
+                val failed = firstErrorStatus != null
+                writeJson(output, if (failed) centralErrorStatus(firstErrorStatus!!) else 202,
+                    JSONObject().put("ok", !failed).put("results", results))
             }
 
             method == "GET" && path == "/v1/messages" -> {
@@ -598,11 +632,6 @@ class LocalHttpGatewayServer(
             json.optInt("simSubscriptionId") != project.assignedSimSubscriptionId) {
             return 403 to errorJson("Project SIM scope mismatch")
         }
-        val simSubId = if (json.has("simSubscriptionId") && !json.isNull("simSubscriptionId")) {
-            json.optInt("simSubscriptionId")
-        } else {
-            project?.assignedSimSubscriptionId
-        }
         val idempotency = json.optString("requestId", json.optString("idempotencyKey", ""))
             .ifBlank { "http-${UUID.randomUUID()}" }
 
@@ -624,47 +653,34 @@ class LocalHttpGatewayServer(
             rawContent
         }
 
-        val fingerprint = MessageDigest.getInstance("SHA-256")
-            .digest("$to\u0000$resolvedContent\u0000${simSubId ?: -1}".toByteArray(StandardCharsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        suspend fun duplicate(): Pair<Int, JSONObject> {
-            val existing = database.smsJobDao().getByScopedIdempotencyKey(principal.idempotencyScope, idempotency)
-                ?: return 409 to errorJson("Idempotency reservation conflict")
-            if (existing.payloadFingerprint != fingerprint) {
-                return 409 to errorJson("Idempotency key reused with a different payload")
+        // The central server owns routing, consent, device assignment, and
+        // idempotency. Never reserve a local SmsJob and then dispatch it here.
+        try {
+            val result = centralDeliveryForwarder.sendSms(
+                expectedOrganizationId = principal.organizationId,
+                to = SmsSegmentCalculator.normalizePhoneNumber(to),
+                message = resolvedContent,
+                idempotencyKey = idempotency,
+            )
+            val response = result.body
+            if (result.isAccepted) {
+                return 202 to JSONObject().apply {
+                    put("ok", true)
+                    put("data", JSONObject().apply {
+                        put("id", response.messageId ?: response.requestId ?: JSONObject.NULL)
+                        put("to", SmsSegmentCalculator.normalizePhoneNumber(to))
+                        put("status", response.status ?: "ACCEPTED")
+                        put("deliveryChannel", response.channel ?: JSONObject.NULL)
+                        put("deliveryStatus", response.deliveryStatus ?: JSONObject.NULL)
+                        put("message", response.message ?: JSONObject.NULL)
+                    })
+                }
             }
-            return 200 to JSONObject().put("ok", true).put("deduplicated", true)
-                .put("data", jobToJson(existing))
-        }
-        if (database.smsJobDao().getByScopedIdempotencyKey(principal.idempotencyScope, idempotency) != null) {
-            return duplicate()
-        }
-
-        val segInfo = SmsSegmentCalculator.analyze(resolvedContent)
-        val jobId = "gw-${UUID.randomUUID().toString().take(12)}"
-        val job = SmsJobEntity(
-            id = jobId,
-            remoteJobId = null,
-            idempotencyKey = idempotency,
-            idempotencyScope = principal.idempotencyScope,
-            payloadFingerprint = fingerprint,
-            recipient = SmsSegmentCalculator.normalizePhoneNumber(to),
-            body = resolvedContent,
-            simSubscriptionId = simSubId,
-            simSlotIndex = null,
-            segmentCount = segInfo.segmentCount.coerceAtLeast(1),
-            isUnicode = segInfo.isUnicode,
-            priority = 2,
-            status = SmsJobStatus.ACCEPTED.name,
-            direction = project?.let { "PRJ:${it.id}" } ?: "LOCAL_API",
-            campaignId = project?.productCode
-        )
-        if (database.smsJobDao().insertIfAbsent(job) == -1L) return duplicate()
-        smsDispatcher.dispatchJob(job)
-        val updated = database.smsJobDao().getById(jobId) ?: job
-        return 202 to JSONObject().apply {
-            put("ok", true)
-            put("data", jobToJson(updated))
+            return centralErrorStatus(result.httpStatus) to errorJson(
+                response.error ?: response.message ?: "Central SMS request failed"
+            )
+        } catch (ex: CentralDeliveryException) {
+            return ex.httpStatus to errorJson(ex.message ?: "Central SMS request failed")
         }
     }
 
@@ -687,9 +703,22 @@ class LocalHttpGatewayServer(
         put("error", message)
     }
 
+    private fun centralErrorStatus(status: Int): Int = when (status) {
+        in 400..499 -> status
+        in 200..299 -> 422
+        else -> 502
+    }
+
+    private fun centralVerifyErrorStatus(status: Int): Int = when (status) {
+        in 400..499 -> status
+        in 200..299 -> 400
+        else -> 502
+    }
+
     private fun writeJson(output: OutputStream, statusCode: Int, body: JSONObject) {
         val statusText = when (statusCode) {
             200 -> "OK"
+            201 -> "Created"
             202 -> "Accepted"
             400 -> "Bad Request"
             401 -> "Unauthorized"
@@ -700,7 +729,9 @@ class LocalHttpGatewayServer(
             409 -> "Conflict"
             422 -> "Unprocessable Entity"
             429 -> "Too Many Requests"
+            500 -> "Internal Server Error"
             502 -> "Bad Gateway"
+            503 -> "Service Unavailable"
             else -> "Error"
         }
         val payloadBytes = body.toString().toByteArray(StandardCharsets.UTF_8)

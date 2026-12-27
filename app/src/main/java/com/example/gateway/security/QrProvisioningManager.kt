@@ -235,9 +235,11 @@ object QrProvisioningManager {
             "name=${urlEncode(deviceName)}",
             "fp=${urlEncode(secretFingerprint)}"
         )
-        if (!apiSecret.isNullOrBlank()) {
-            parts.add("secret=${urlEncode(apiSecret)}")
-        }
+        // apiSecret is intentionally never serialized. Keep the parameter for
+        // source compatibility with older callers, but never place a raw
+        // credential in a QR code or deep link.
+        @Suppress("UNUSED_VARIABLE")
+        val ignoredLegacySecret = apiSecret
         return "alo://node?${parts.joinToString("&")}"
     }
 

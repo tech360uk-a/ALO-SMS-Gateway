@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import { promisify } from 'util';
+
+export { isValidPhone, normalizePhone } from './phone';
+
+const scryptAsync = promisify(crypto.scrypt);
 
 /** SHA-256 hex digest — used for API-key/device-token/pairing/OTP hashes at rest. */
 export function sha256Hex(input: string): string {
@@ -29,17 +34,22 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ba, bb);
 }
 
-export function hashPassword(password: string): string {
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16);
-  const derived = crypto.scryptSync(password, salt, 64) as Buffer;
+  const derived = await scryptAsync(password, salt, 64) as Buffer;
   return `scrypt:${salt.toString('base64')}:${derived.toString('base64')}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [scheme, saltB64, hashB64] = stored.split(':');
   if (scheme !== 'scrypt' || !saltB64 || !hashB64) return false;
   const expected = Buffer.from(hashB64, 'base64');
-  const actual = crypto.scryptSync(password, Buffer.from(saltB64, 'base64'), expected.length) as Buffer;
+  if (expected.length === 0) return false;
+  const actual = await scryptAsync(
+    password,
+    Buffer.from(saltB64, 'base64'),
+    expected.length,
+  ) as Buffer;
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
@@ -86,19 +96,6 @@ export class EncryptionVault {
       decipher.final(),
     ]).toString('utf8');
   }
-}
-
-/** E.164-ish validation mirroring the Android app (optional +, 7–15 digits). */
-export function normalizePhone(raw: string): string | null {
-  const trimmed = (raw ?? '').trim();
-  const hasPlus = trimmed.startsWith('+');
-  const digits = trimmed.replace(/\D/g, '');
-  if (!/^[1-9]\d{6,14}$/.test(digits)) return null;
-  return hasPlus ? `+${digits}` : digits;
-}
-
-export function isValidPhone(raw: string): boolean {
-  return normalizePhone(raw) !== null;
 }
 
 /** SMS segment estimate mirroring the Android fallback calculator. */

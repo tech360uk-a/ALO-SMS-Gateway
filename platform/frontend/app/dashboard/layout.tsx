@@ -24,6 +24,7 @@ const NAV = [
   { href: '/dashboard/api-keys', label: 'API keys' },
   { href: '/dashboard/webhooks', label: 'Webhooks' },
   { href: '/dashboard/usage', label: 'Usage & plan' },
+  { href: '/dashboard/delivery', label: 'Smart delivery' },
   { href: '/dashboard/notifications', label: 'Notifications' },
   { href: '/dashboard/settings', label: 'Settings & members' },
 ];
@@ -39,8 +40,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const activeOrg = getOrgId() ?? orgs[0]?.id;
 
   function logout() {
-    clearSession();
-    router.push('/login');
+    void clearSession().finally(() => router.push('/login'));
   }
 
   return (
@@ -57,8 +57,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               id="org-switch"
               value={activeOrg ?? ''}
               onChange={(e) => {
-                setOrgId(e.target.value);
-                window.location.reload();
+                void setOrgId(e.target.value).then(() => window.location.reload());
               }}
             >
               {orgs.map((o) => (

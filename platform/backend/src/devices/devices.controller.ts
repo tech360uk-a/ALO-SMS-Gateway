@@ -1,9 +1,23 @@
 import {
-  Body, Controller, Delete, Get, Param, Post, Query, Req, UnauthorizedException,
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Param,
+  Post,
+  Req,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { DeviceStatus } from '@prisma/client';
 import {
-  CurrentDevice, CurrentOrganizationId, CurrentUser, DeviceAuth, Public,
+  ApiKeyScopes,
+  CurrentDevice,
+  CurrentOrganizationId,
+  CurrentUser,
+  DeviceAuth,
+  MembershipRoles,
+  Public,
 } from '../common/auth';
 import { constantTimeEqual, hmacSha256Hex } from '../common/security';
 import { DevicesService, SimTelemetryInput } from './devices.service';
@@ -31,10 +45,18 @@ function verifySignature(req: SimpleReq, expectedPayload: string, deviceId: stri
   if (!constantTimeEqual(expected, sig.toLowerCase())) {
     throw new UnauthorizedException('Invalid device signature');
   }
+  // The signature payload is built from the authenticated ID by callers.
   void deviceId;
 }
 
-/** Android internal endpoints: base path api/internal/communication. */
+function authenticatedDeviceId(requested: unknown, device: { id: string }): string {
+  const value = String(requested ?? '').trim();
+  if (value && value !== device.id) {
+    throw new ForbiddenException('Device ID does not match the authenticated device');
+  }
+  return device.id;
+}
+
 @Controller('api/internal/communication')
 export class InternalDevicesController {
   constructor(private readonly devices: DevicesService) {}
@@ -50,6 +72,7 @@ export class InternalDevicesController {
       manufacturer: body?.manufacturer ?? undefined,
       androidVersion: body?.androidVersion ?? undefined,
       appVersion: body?.appVersion ?? undefined,
+      recovery: body?.recovery === true,
       sims: (body?.sims ?? []) as SimTelemetryInput[],
     });
   }
@@ -61,7 +84,7 @@ export class InternalDevicesController {
     @CurrentDevice() device: { id: string; organizationId: string },
     @Req() req: SimpleReq,
   ) {
-    const deviceId = String(body?.deviceId ?? device.id);
+    const deviceId = authenticatedDeviceId(body?.deviceId, device);
     const ts = header(req, 'x-alo-timestamp');
     verifySignature(req, `${deviceId}:${ts}:heartbeat`, deviceId);
     return this.devices.heartbeat(deviceId, device.organizationId, {
@@ -80,11 +103,8 @@ export class InternalDevicesController {
     @Body() body: any,
     @CurrentDevice() device: { id: string; organizationId: string },
   ) {
-    return this.devices.rotateToken(
-      String(body?.deviceId ?? device.id),
-      device.organizationId,
-      body?.reason,
-    );
+    const deviceId = authenticatedDeviceId(body?.deviceId, device);
+    return this.devices.rotateToken(deviceId, device.organizationId, body?.reason);
   }
 
   @DeviceAuth()
@@ -93,77 +113,92 @@ export class InternalDevicesController {
     @Body() body: any,
     @CurrentDevice() device: { id: string; organizationId: string },
   ) {
-    return this.devices.revoke(
-      String(body?.deviceId ?? device.id),
-      device.organizationId,
-      'device-self',
-      body?.reason,
-    );
+    const deviceId = authenticatedDeviceId(body?.deviceId, device);
+    return this.devices.revoke(deviceId, device.organizationId, 'device-self', body?.reason);
   }
 }
 
-/** Dashboard device management + QR pairing sessions. */
 @Controller('v1/devices')
+@MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')
 export class DevicesController {
   constructor(private readonly devices: DevicesService) {}
 
+  @ApiKeyScopes('devices:read')
   @Get()
   list(@CurrentOrganizationId() orgId: string) {
     return this.devices.listDevices(orgId);
   }
 
-  @Get(':id')
-  getOne(@CurrentOrganizationId() orgId: string, @Param('id') id: string) {
-    return this.devices.getDevice(orgId, id);
-  }
-
+  @ApiKeyScopes('devices:write')
+  @MembershipRoles('OWNER', 'ADMIN')
   @Post('pairing-sessions')
   createPairing(
     @CurrentOrganizationId() orgId: string,
-    @CurrentUser() user: { id: string },
-    @Body() body: { label?: string; publicBaseUrl?: string },
+    @CurrentUser() user: { id: string } | undefined,
+    @Body() body: { label?: string; publicBaseUrl?: string; deviceId?: string },
   ) {
-    return this.devices.createPairingSession(orgId, user.id, body?.label);
+    return this.devices.createPairingSession(orgId, user?.id ?? null, body?.label, body?.deviceId);
   }
 
+  @ApiKeyScopes('devices:read')
   @Get('pairing-sessions')
   listPairing(@CurrentOrganizationId() orgId: string) {
     return this.devices.listPairingSessions(orgId);
   }
 
+  @ApiKeyScopes('devices:read')
+  @Get(':id')
+  getOne(@CurrentOrganizationId() orgId: string, @Param('id') id: string) {
+    return this.devices.getDevice(orgId, id);
+  }
+
+  @ApiKeyScopes('devices:write')
+  @MembershipRoles('OWNER', 'ADMIN')
   @Post('enrollment-tokens')
   createEnrollment(
     @CurrentOrganizationId() orgId: string,
-    @Body() body: { label?: string; expiresAt?: string },
+    @Body() body: { label?: string; expiresAt?: string; deviceId?: string; recovery?: boolean },
   ) {
-    return this.devices.createEnrollmentToken(orgId, body?.label, body?.expiresAt);
+    return this.devices.createEnrollmentToken(
+      orgId,
+      body?.label,
+      body?.expiresAt,
+      body?.deviceId,
+      body?.recovery === true,
+    );
   }
 
+  @ApiKeyScopes('devices:write')
+  @MembershipRoles('OWNER', 'ADMIN')
   @Post(':id/suspend')
   suspend(
     @CurrentOrganizationId() orgId: string,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string } | undefined,
     @Param('id') id: string,
   ) {
-    return this.devices.setStatus(orgId, id, DeviceStatus.SUSPENDED, user.id);
+    return this.devices.setStatus(orgId, id, DeviceStatus.SUSPENDED, user?.id ?? null);
   }
 
+  @ApiKeyScopes('devices:write')
+  @MembershipRoles('OWNER', 'ADMIN')
   @Post(':id/activate')
   activate(
     @CurrentOrganizationId() orgId: string,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string } | undefined,
     @Param('id') id: string,
   ) {
-    return this.devices.setStatus(orgId, id, DeviceStatus.ACTIVE, user.id);
+    return this.devices.setStatus(orgId, id, DeviceStatus.ACTIVE, user?.id ?? null);
   }
 
+  @ApiKeyScopes('devices:write')
+  @MembershipRoles('OWNER', 'ADMIN')
   @Delete(':id')
   revoke(
     @CurrentOrganizationId() orgId: string,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: { id: string } | undefined,
     @Param('id') id: string,
   ) {
-    return this.devices.setStatus(orgId, id, DeviceStatus.REVOKED, user.id);
+    return this.devices.setStatus(orgId, id, DeviceStatus.REVOKED, user?.id ?? null);
   }
 }
 

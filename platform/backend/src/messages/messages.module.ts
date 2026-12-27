@@ -5,9 +5,10 @@ import {
 import { SandboxController } from './sandbox.controller';
 import { MessagesService } from './messages.service';
 import { WebhooksModule } from '../webhooks/webhooks.module';
+import { DeliveryModule } from '../delivery/delivery.module';
 
 @Module({
-  imports: [WebhooksModule],
+  imports: [WebhooksModule, DeliveryModule],
   controllers: [MessagesController, PublicApiController, InternalJobsController, SandboxController],
   providers: [MessagesService],
   exports: [MessagesService],

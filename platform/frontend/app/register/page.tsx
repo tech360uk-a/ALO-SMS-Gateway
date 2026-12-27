@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { apiPost, setSession } from '@/lib/api';
+import { apiPost, removeLegacyStoredTokens, setOrgId } from '@/lib/api';
 import { ErrorBox } from '@/lib/ui';
 import { AloBrandMark } from '@/components/AloBrandMark';
 import { AloThemeToggle } from '@/components/AloThemeToggle';
@@ -22,12 +22,11 @@ export default function RegisterPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiPost<{
-        accessToken: string;
-        refreshToken: string;
-        organization: { id: string };
-      }>('/v1/auth/register', { email, password, name, organizationName });
-      setSession(res.accessToken, res.refreshToken, res.organization.id);
+      const res = await apiPost<{ organization: { id: string } }>('/v1/auth/register', {
+        email, password, name, organizationName,
+      });
+      removeLegacyStoredTokens();
+      await setOrgId(res.organization.id);
       router.push('/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed');

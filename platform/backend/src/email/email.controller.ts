@@ -1,6 +1,10 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import {
-  ApiKeyScopes, CurrentApiKey, CurrentOrganizationId, CurrentUser,
+  ApiKeyScopes,
+  CurrentApiKey,
+  CurrentOrganizationId,
+  CurrentUser,
+  MembershipRoles,
 } from '../common/auth';
 import { EmailService } from './email.service';
 
@@ -22,13 +26,14 @@ export class PublicEmailController {
       text: body.text,
       html: body.html ?? null,
       actorType: 'API_KEY',
+      createdByApiKeyId: apiKey.id,
     });
-    void apiKey;
     return { ok: true, requestId: row.id, messageId: row.id, status: 'queued', message: 'Email queued' };
   }
 }
 
 @Controller('v1/email')
+@MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')
 export class EmailController {
   constructor(private readonly email: EmailService) {}
 
@@ -37,6 +42,7 @@ export class EmailController {
   queue(
     @CurrentOrganizationId() orgId: string,
     @CurrentUser() user: { id: string } | undefined,
+    @CurrentApiKey() apiKey: { id: string } | undefined,
     @Body() body: { to: string; subject: string; text: string; html?: string },
   ) {
     return this.email.queue({
@@ -47,9 +53,11 @@ export class EmailController {
       html: body.html ?? null,
       actorUserId: user?.id ?? null,
       actorType: user ? 'USER' : 'API_KEY',
+      createdByApiKeyId: apiKey?.id ?? null,
     });
   }
 
+  @ApiKeyScopes('email:read')
   @Get('messages')
   list(
     @CurrentOrganizationId() orgId: string,
