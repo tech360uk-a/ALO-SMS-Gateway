@@ -1,6 +1,10 @@
 package com.example.gateway.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,8 +24,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Favorite
@@ -62,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.gateway.security.EnrollmentStatus
+import com.example.gateway.telemetry.DeviceTelemetrySnapshot
 import com.example.gateway.ui.GatewayUiState
 import com.example.gateway.ui.components.NodeRegistrationCard
 import com.example.gateway.ui.components.SectionTitle
@@ -373,15 +380,28 @@ fun OverviewScreen(
                     accentColor = CyanElectric,
                     modifier = Modifier.weight(1f)
                 )
+                val animatedQueueDepth by animateIntAsState(
+                    targetValue = state.queueDepth,
+                    animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+                    label = "overview_queue_depth"
+                )
                 TelemetryMetricCard(
                     title = "Queue Depth",
-                    value = "${state.queueDepth}",
+                    value = "$animatedQueueDepth",
                     subtitle = "Limit ${config.maxMessagesPerMinute}/min",
                     icon = Icons.Default.Queue,
                     accentColor = if (state.queueDepth > 0) AmberTelemetry else EmeraldSignal,
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
+
+        // Dedicated Battery Telemetry & Charging Status Monitor
+        item {
+            BatteryTelemetryCard(
+                telemetry = telemetry,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         // Delivery Lifecycle Metrics (Strictly separates SENT vs DELIVERED)
@@ -640,6 +660,11 @@ private fun LifecycleCounterBox(
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    val animatedCount by animateIntAsState(
+        targetValue = count,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "lifecycle_count_$label"
+    )
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.small,
@@ -651,14 +676,224 @@ private fun LifecycleCounterBox(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.headlineSmall,
+                text = animatedCount.toString(),
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                 color = color
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun BatteryTelemetryCard(
+    telemetry: DeviceTelemetrySnapshot?,
+    modifier: Modifier = Modifier
+) {
+    val percent = telemetry?.batteryPercent ?: 0
+    val isCharging = telemetry?.isCharging == true
+    val isLow = telemetry != null && !isCharging && percent < 20
+    val accentColor = when {
+        telemetry == null -> MaterialTheme.colorScheme.onSurfaceVariant
+        isCharging -> EmeraldSignal
+        percent < 20 -> CoralAlert
+        percent < 50 -> AmberTelemetry
+        else -> EmeraldSignal
+    }
+    val statusPillLabel = when {
+        telemetry == null -> "AWAITING"
+        isCharging && telemetry.batteryStatusLabel.equals("Full", ignoreCase = true) -> "FULL"
+        isCharging -> "CHARGING"
+        isLow -> "LOW BATTERY"
+        else -> "ON BATTERY"
+    }
+    val animatedPercent by animateIntAsState(
+        targetValue = percent,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "battery_percent_anim"
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = (percent / 100f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "battery_progress_anim"
+    )
+    val batteryIcon = when {
+        isCharging -> Icons.Default.BatteryChargingFull
+        isLow -> Icons.Default.BatteryAlert
+        else -> Icons.Default.BatteryStd
+    }
+
+    Surface(
+        modifier = modifier.testTag("overview_battery_monitor_card"),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = if (telemetry == null) 0.35f else 0.5f)),
+        tonalElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = batteryIcon,
+                        contentDescription = "Battery status",
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Battery & Charging Monitor",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (telemetry != null) {
+                                "${telemetry.batteryStatusLabel} • Health: ${telemetry.batteryHealthLabel}"
+                            } else {
+                                "Waiting for device telemetry snapshot"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                StatusPill(label = statusPillLabel, toneColor = accentColor)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (telemetry != null) "$animatedPercent%" else "—",
+                    style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+                    color = accentColor
+                )
+                if (isCharging) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bolt,
+                            contentDescription = "External power connected",
+                            tint = EmeraldSignal,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = telemetry?.powerSource ?: "External Power",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldSignal
+                        )
+                    }
+                } else {
+                    Text(
+                        text = telemetry?.powerSource ?: "—",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedProgress)
+                        .height(10.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = 0.78f),
+                                    accentColor
+                                )
+                            )
+                        )
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BatteryDetailTile(
+                    label = "Power Source",
+                    value = telemetry?.powerSource ?: "—",
+                    modifier = Modifier.weight(1f)
+                )
+                BatteryDetailTile(
+                    label = "Temp",
+                    value = telemetry?.batteryTemperatureC?.let {
+                        String.format(java.util.Locale.US, "%.1f°C", it)
+                    } ?: "—",
+                    modifier = Modifier.weight(1f)
+                )
+                BatteryDetailTile(
+                    label = "Voltage",
+                    value = telemetry?.batteryVoltageMv?.let { "${it} mV" } ?: "—",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (isLow) {
+                Text(
+                    text = "Connect a charger soon to prevent Android from throttling SMS dispatch or stopping the gateway service.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CoralAlert
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryDetailTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }

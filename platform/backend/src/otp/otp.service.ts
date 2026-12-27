@@ -42,6 +42,9 @@ export class OtpService {
     actorType?: 'API_KEY' | 'USER';
     actorUserId?: string | null;
   }) {
+    if (!input.organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     const channel = (input.channel ?? 'sms').toLowerCase();
     if (channel !== 'sms' && channel !== 'email') {
       throw new BadRequestException('channel must be sms or email');
@@ -94,6 +97,9 @@ export class OtpService {
     });
 
     let messageId: string | null = null;
+    let onlineDevicesCount: number | undefined;
+    let deliveryStatus: 'QUEUED_FOR_DEVICE' | 'QUEUED_NO_ONLINE_DEVICE' | 'QUEUED_FOR_SMTP';
+    let responseMessage: string;
     if (channel === 'sms') {
       const sms = await this.messages.create({
         organizationId: input.organizationId,
@@ -108,6 +114,21 @@ export class OtpService {
         where: { id: challenge.id },
         data: { messageId },
       });
+      const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000);
+      onlineDevicesCount = await this.prisma.device.count({
+        where: {
+          organizationId: input.organizationId,
+          status: 'ACTIVE',
+          lastHeartbeatAt: { gte: fiveMinutesAgo },
+        },
+      });
+      if (onlineDevicesCount > 0) {
+        deliveryStatus = 'QUEUED_FOR_DEVICE';
+        responseMessage = 'Verification code queued for delivery by online Android gateway device.';
+      } else {
+        deliveryStatus = 'QUEUED_NO_ONLINE_DEVICE';
+        responseMessage = 'Verification code queued, but NO online Android gateway device is paired to send SMS.';
+      }
     } else {
       await this.email.queue({
         organizationId: input.organizationId,
@@ -117,6 +138,8 @@ export class OtpService {
         actorType: input.actorType ?? 'API_KEY',
         actorUserId: input.actorUserId ?? null,
       });
+      deliveryStatus = 'QUEUED_FOR_SMTP';
+      responseMessage = 'Verification code queued for email delivery.';
     }
 
     await this.audit.record({
@@ -126,14 +149,16 @@ export class OtpService {
       action: 'otp.send',
       entityType: 'OtpChallenge',
       entityId: challenge.id,
-      detail: `channel=${channel} recipient=${channel === 'sms' ? maskPhone(recipient) : maskEmail(recipient)}`,
+      detail: `channel=${channel} deliveryStatus=${deliveryStatus} recipient=${channel === 'sms' ? maskPhone(recipient) : maskEmail(recipient)}`,
     });
     return {
       ok: true,
       requestId: challenge.id,
       messageId: messageId ?? challenge.id,
       status: 'DISPATCHED',
-      message: 'Verification code sent',
+      deliveryStatus,
+      ...(onlineDevicesCount !== undefined ? { onlineDevicesCount } : {}),
+      message: responseMessage,
     };
   }
 
@@ -144,6 +169,9 @@ export class OtpService {
     channel?: string;
     actorType?: 'API_KEY' | 'USER';
   }) {
+    if (!input.organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     const channel = (input.channel ?? 'sms').toLowerCase();
     const normalized = channel === 'sms'
       ? (normalizePhone(input.recipient ?? '') ?? input.recipient)

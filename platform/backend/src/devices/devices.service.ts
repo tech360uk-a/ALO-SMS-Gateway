@@ -289,6 +289,9 @@ export class DevicesService {
   // ---- Dashboard-facing helpers ----
 
   listDevices(organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     return this.prisma.device.findMany({
       where: { organizationId },
       include: { sims: true, _count: { select: { messages: true, inboundMessages: true } } },
@@ -325,6 +328,9 @@ export class DevicesService {
   /** Create a short-lived, single-use QR pairing session. The plaintext token
    *  is returned once and encoded only in the QR payload for the phone. */
   async createPairingSession(organizationId: string, actorUserId: string | null, label?: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     const token = randomHex(24);
     const expiresAt = new Date(Date.now() + PAIRING_TTL_MS);
     const row = await this.prisma.pairingSession.create({
@@ -353,6 +359,9 @@ export class DevicesService {
     label: string | undefined,
     expiresAtIso: string | undefined,
   ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     const token = randomHex(32);
     const row = await this.prisma.enrollmentToken.create({
       data: {
@@ -370,6 +379,9 @@ export class DevicesService {
   }
 
   async listPairingSessions(organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     return this.prisma.pairingSession.findMany({
       where: { organizationId },
       orderBy: { createdAt: 'desc' },

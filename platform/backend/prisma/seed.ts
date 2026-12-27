@@ -5,7 +5,7 @@
  *                   are stored, status starts PENDING_VERIFICATION)
  * No credentials or phone numbers are hardcoded here or anywhere in source.
  */
-import { PrismaClient, UserRole } from '@prisma/client';
+import { MembershipRole, PrismaClient, UserRole } from '@prisma/client';
 import * as crypto from 'crypto';
 
 const prisma = new PrismaClient();
@@ -39,18 +39,50 @@ async function main(): Promise<void> {
   const adminPassword = process.env.SUPER_ADMIN_PASSWORD ?? '';
   if (adminEmail && adminPassword) {
     const existing = await prisma.user.findUnique({ where: { email: adminEmail } });
-    if (!existing) {
-      await prisma.user.create({
-        data: {
-          email: adminEmail,
-          name: 'Platform Super Admin',
-          passwordHash: hashPassword(adminPassword),
-          role: UserRole.SUPER_ADMIN,
+    const adminUser = existing
+      ? existing
+      : await prisma.user.create({
+          data: {
+            email: adminEmail,
+            name: 'Platform Super Admin',
+            passwordHash: hashPassword(adminPassword),
+            role: UserRole.SUPER_ADMIN,
+          },
+        });
+    console.log(existing ? 'Super Admin already exists; left unchanged' : `Super Admin created for ${adminEmail}`);
+
+    const membershipCount = await prisma.membership.count({ where: { userId: adminUser.id } });
+    if (membershipCount === 0) {
+      const proPlan = await prisma.plan.findUnique({ where: { name: 'PRO' } });
+      const defaultOrgName = process.env.DEFAULT_ORG_NAME?.trim() || 'Primary Workspace';
+      const defaultOrgSlug = (process.env.DEFAULT_ORG_SLUG?.trim() || 'primary-workspace')
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'primary-workspace';
+      const org = await prisma.organization.upsert({
+        where: { slug: defaultOrgSlug },
+        create: {
+          name: defaultOrgName,
+          slug: defaultOrgSlug,
+          planId: proPlan?.id ?? null,
         },
+        update: {},
       });
-      console.log(`Super Admin created for ${adminEmail}`);
-    } else {
-      console.log('Super Admin already exists; left unchanged');
+      await prisma.membership.upsert({
+        where: {
+          userId_organizationId: {
+            userId: adminUser.id,
+            organizationId: org.id,
+          },
+        },
+        create: {
+          userId: adminUser.id,
+          organizationId: org.id,
+          role: MembershipRole.OWNER,
+        },
+        update: {},
+      });
+      console.log(`Linked Super Admin to default organization "${org.name}" (${org.slug}) as OWNER`);
     }
   } else {
     console.log('SUPER_ADMIN_EMAIL/PASSWORD not set — skipping Super Admin bootstrap');

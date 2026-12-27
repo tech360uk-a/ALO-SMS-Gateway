@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ApiError, apiGet, clearSession, getToken, type MeResponse } from './api';
 
@@ -57,4 +57,53 @@ export function ErrorBox({ error }: { error: string | null }) {
 export function SuccessBox({ message }: { message: string | null }) {
   if (!message) return null;
   return <div className="success">{message}</div>;
+}
+
+export function AnimatedNumber({
+  value,
+  durationMs = 650,
+}: {
+  value: number;
+  durationMs?: number;
+}) {
+  const safeTarget = Number.isFinite(value) ? value : 0;
+  const [displayValue, setDisplayValue] = useState(0);
+  const currentRef = useRef(0);
+
+  useEffect(() => {
+    const startValue = currentRef.current;
+    if (startValue === safeTarget) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion || durationMs <= 0) {
+      currentRef.current = safeTarget;
+      setDisplayValue(safeTarget);
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+    const delta = safeTarget - startValue;
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(elapsed / durationMs, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = startValue + delta * eased;
+      currentRef.current = progress < 1 ? next : safeTarget;
+      setDisplayValue(progress < 1 ? Math.round(next) : safeTarget);
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(step);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [safeTarget, durationMs]);
+
+  return <span className="tabular-nums">{Math.round(displayValue).toLocaleString()}</span>;
 }

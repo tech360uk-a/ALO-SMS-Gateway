@@ -39,7 +39,22 @@ data class DeviceTelemetrySnapshot(
     val hasNotificationsPermission: Boolean,
     val sims: List<LiveSimInfo>,
     val primarySignalDbm: Int?,
-    val capturedAt: Long = System.currentTimeMillis()
+    val capturedAt: Long = System.currentTimeMillis(),
+    val batteryStatusLabel: String = if (isCharging) "Charging" else "Discharging",
+    val powerSource: String = if (isCharging) "AC / USB" else "Battery",
+    val batteryTemperatureC: Float? = null,
+    val batteryVoltageMv: Int? = null,
+    val batteryHealthLabel: String = "Unknown"
+)
+
+private data class BatteryTelemetryReading(
+    val percent: Int,
+    val isCharging: Boolean,
+    val statusLabel: String,
+    val powerSource: String,
+    val temperatureC: Float?,
+    val voltageMv: Int?,
+    val healthLabel: String
 )
 
 class DeviceTelemetryCollector(
@@ -105,8 +120,8 @@ class DeviceTelemetryCollector(
         }
 
         return DeviceTelemetrySnapshot(
-            batteryPercent = battery.first,
-            isCharging = battery.second,
+            batteryPercent = battery.percent,
+            isCharging = battery.isCharging,
             networkType = networkType,
             isOnline = isOnline,
             hasSendSmsPermission = hasSendSms,
@@ -114,7 +129,12 @@ class DeviceTelemetryCollector(
             hasReadPhoneStatePermission = hasPhoneState,
             hasNotificationsPermission = hasNotif,
             sims = sims,
-            primarySignalDbm = sims.firstOrNull()?.signalDbm
+            primarySignalDbm = sims.firstOrNull()?.signalDbm,
+            batteryStatusLabel = battery.statusLabel,
+            powerSource = battery.powerSource,
+            batteryTemperatureC = battery.temperatureC,
+            batteryVoltageMv = battery.voltageMv,
+            batteryHealthLabel = battery.healthLabel
         )
     }
 
@@ -135,16 +155,60 @@ class DeviceTelemetryCollector(
         }
     }
 
-    private fun readBatteryState(): Pair<Int, Boolean> {
+    private fun readBatteryState(): BatteryTelemetryReading {
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            ?: return 100 to false
+            ?: return BatteryTelemetryReading(
+                percent = 0,
+                isCharging = false,
+                statusLabel = "Unknown",
+                powerSource = "Unknown",
+                temperatureC = null,
+                voltageMv = null,
+                healthLabel = "Unknown"
+            )
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-        val percent = if (level >= 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
+        val percent = if (level >= 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 0
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
-        return percent to charging
+        val statusLabel = when (status) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
+            BatteryManager.BATTERY_STATUS_FULL -> "Full"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not Charging"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
+            else -> "Unknown"
+        }
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val powerSource = when {
+            plugged and BatteryManager.BATTERY_PLUGGED_AC != 0 -> "AC Adapter"
+            plugged and BatteryManager.BATTERY_PLUGGED_USB != 0 -> "USB"
+            plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS != 0 -> "Wireless"
+            plugged and BatteryManager.BATTERY_PLUGGED_DOCK != 0 -> "Dock"
+            else -> "Battery"
+        }
+        val rawTemp = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
+        val temperatureC = if (rawTemp > 0) rawTemp / 10f else null
+        val rawVoltage = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+        val voltageMv = if (rawVoltage > 0) rawVoltage else null
+        val healthLabel = when (intent.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)) {
+            BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+            BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+            BatteryManager.BATTERY_HEALTH_DEAD -> "Dead"
+            BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over Voltage"
+            BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "Failure"
+            BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+            else -> "Unknown"
+        }
+        return BatteryTelemetryReading(
+            percent = percent,
+            isCharging = charging,
+            statusLabel = statusLabel,
+            powerSource = powerSource,
+            temperatureC = temperatureC,
+            voltageMv = voltageMv,
+            healthLabel = healthLabel
+        )
     }
 
     private fun readNetworkState(): Pair<String, Boolean> {

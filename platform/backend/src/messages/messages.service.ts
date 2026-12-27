@@ -91,6 +91,9 @@ export class MessagesService {
     skipSuppressionCheck?: boolean;
     skipQuotaCheck?: boolean;
   }) {
+    if (!input.organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     const to = normalizePhone(input.to);
     if (!to) throw new BadRequestException('Invalid recipient phone number (E.164 expected)');
     const body = (input.body ?? '').trim();
@@ -182,6 +185,9 @@ export class MessagesService {
     organizationId: string,
     filter: { status?: string; campaignId?: string; search?: string; take: number; skip: number },
   ) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     const where: Prisma.MessageWhereInput = { organizationId };
     if (filter.status) {
       const byApi = API_STATUS_MAP[filter.status.toLowerCase()];
@@ -468,6 +474,9 @@ export class MessagesService {
   }
 
   async usage(organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     const org = await this.prisma.organization.findUnique({
       where: { id: organizationId },
       include: { plan: true },
@@ -499,6 +508,9 @@ export class MessagesService {
   }
 
   statsByStatus(organizationId: string) {
+    if (!organizationId) {
+      throw new BadRequestException('Organization context required: link an organization or pass x-organization-id header');
+    }
     return this.prisma.message.groupBy({
       by: ['status'],
       where: { organizationId },

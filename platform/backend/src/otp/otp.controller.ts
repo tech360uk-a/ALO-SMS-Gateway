@@ -48,11 +48,11 @@ export class OtpController {
   send(
     @CurrentOrganizationId() orgId: string,
     @CurrentUser() user: { id: string } | undefined,
-    @Body() body: { recipient: string; channel?: string; length?: number },
+    @Body() body: { to?: string; recipient?: string; channel?: string; length?: number },
   ) {
     return this.otp.send({
       organizationId: orgId,
-      recipient: body.recipient,
+      recipient: body.to ?? body.recipient ?? '',
       channel: body.channel,
       length: body.length,
       actorType: user ? 'USER' : 'API_KEY',
@@ -65,11 +65,11 @@ export class OtpController {
   verify(
     @CurrentOrganizationId() orgId: string,
     @CurrentUser() user: { id: string } | undefined,
-    @Body() body: { recipient: string; code: string; channel?: string },
+    @Body() body: { to?: string; recipient?: string; code: string; channel?: string },
   ) {
     return this.otp.verify({
       organizationId: orgId,
-      recipient: body.recipient,
+      recipient: body.to ?? body.recipient ?? '',
       code: body.code,
       channel: body.channel,
       actorType: user ? 'USER' : 'API_KEY',
