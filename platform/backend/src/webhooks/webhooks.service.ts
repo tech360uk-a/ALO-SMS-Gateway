@@ -24,6 +24,143 @@ export const WEBHOOK_EVENTS = [
   'otp.verified',
 ] as const;
 
+export interface WebhookRetryPolicy {
+  maxAttempts: number;
+  baseBackoffMs: number;
+  backoffMultiplier: number;
+  maxBackoffMs: number;
+  timeoutMs: number;
+}
+
+export interface WebhookRetryPolicyResponse extends WebhookRetryPolicy {
+  schedulePreviewMs: number[];
+  updatedAt: string | null;
+  isDefault: boolean;
+}
+
+export interface UpdateWebhookRetryPolicyInput {
+  maxAttempts?: number;
+  baseBackoffMs?: number;
+  backoffMultiplier?: number;
+  maxBackoffMs?: number;
+  timeoutMs?: number;
+}
+
+export const WEBHOOK_RETRY_LIMITS = {
+  maxAttempts: { min: 1, max: 10 },
+  baseBackoffMs: { min: 500, max: 60_000 },
+  backoffMultiplier: { min: 1.0, max: 5.0 },
+  maxBackoffMs: { min: 500, max: 300_000 },
+  timeoutMs: { min: 1_000, max: 30_000 },
+} as const;
+
+export const DEFAULT_WEBHOOK_RETRY_POLICY: WebhookRetryPolicy = {
+  maxAttempts: 3,
+  baseBackoffMs: 2_000,
+  backoffMultiplier: 2.0,
+  maxBackoffMs: 60_000,
+  timeoutMs: 10_000,
+};
+
+export function computeWebhookBackoffDelayMs(
+  attempt: number,
+  policy: WebhookRetryPolicy,
+): number {
+  const safeAttempt = Number.isFinite(attempt) ? Math.max(1, Math.floor(attempt)) : 1;
+  const raw = Math.round(policy.baseBackoffMs * Math.pow(policy.backoffMultiplier, safeAttempt - 1));
+  if (!Number.isFinite(raw)) return policy.maxBackoffMs;
+  return Math.min(policy.maxBackoffMs, Math.max(policy.baseBackoffMs, raw));
+}
+
+export function buildBackoffSchedulePreview(policy: WebhookRetryPolicy): number[] {
+  const retries = Math.max(0, policy.maxAttempts - 1);
+  const delays: number[] = [];
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    delays.push(computeWebhookBackoffDelayMs(attempt, policy));
+  }
+  return delays;
+}
+
+function assertIntegerInRange(name: string, value: unknown, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+    throw new BadRequestException(`${name} must be an integer between ${min} and ${max}`);
+  }
+  if (value < min || value > max) {
+    throw new BadRequestException(`${name} must be between ${min} and ${max}`);
+  }
+  return value;
+}
+
+function assertFloatInRange(name: string, value: unknown, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new BadRequestException(`${name} must be a number between ${min} and ${max}`);
+  }
+  if (value < min || value > max) {
+    throw new BadRequestException(`${name} must be between ${min} and ${max}`);
+  }
+  return Math.round(value * 100) / 100;
+}
+
+export function validateWebhookRetryPolicyInput(
+  input: UpdateWebhookRetryPolicyInput | null | undefined,
+  current: WebhookRetryPolicy,
+): WebhookRetryPolicy {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new BadRequestException('Webhook settings payload must be an object');
+  }
+  const next: WebhookRetryPolicy = {
+    maxAttempts:
+      input.maxAttempts !== undefined
+        ? assertIntegerInRange(
+            'maxAttempts',
+            input.maxAttempts,
+            WEBHOOK_RETRY_LIMITS.maxAttempts.min,
+            WEBHOOK_RETRY_LIMITS.maxAttempts.max,
+          )
+        : current.maxAttempts,
+    baseBackoffMs:
+      input.baseBackoffMs !== undefined
+        ? assertIntegerInRange(
+            'baseBackoffMs',
+            input.baseBackoffMs,
+            WEBHOOK_RETRY_LIMITS.baseBackoffMs.min,
+            WEBHOOK_RETRY_LIMITS.baseBackoffMs.max,
+          )
+        : current.baseBackoffMs,
+    backoffMultiplier:
+      input.backoffMultiplier !== undefined
+        ? assertFloatInRange(
+            'backoffMultiplier',
+            input.backoffMultiplier,
+            WEBHOOK_RETRY_LIMITS.backoffMultiplier.min,
+            WEBHOOK_RETRY_LIMITS.backoffMultiplier.max,
+          )
+        : current.backoffMultiplier,
+    maxBackoffMs:
+      input.maxBackoffMs !== undefined
+        ? assertIntegerInRange(
+            'maxBackoffMs',
+            input.maxBackoffMs,
+            WEBHOOK_RETRY_LIMITS.maxBackoffMs.min,
+            WEBHOOK_RETRY_LIMITS.maxBackoffMs.max,
+          )
+        : current.maxBackoffMs,
+    timeoutMs:
+      input.timeoutMs !== undefined
+        ? assertIntegerInRange(
+            'timeoutMs',
+            input.timeoutMs,
+            WEBHOOK_RETRY_LIMITS.timeoutMs.min,
+            WEBHOOK_RETRY_LIMITS.timeoutMs.max,
+          )
+        : current.timeoutMs,
+  };
+  if (next.maxBackoffMs < next.baseBackoffMs) {
+    throw new BadRequestException('maxBackoffMs must be greater than or equal to baseBackoffMs');
+  }
+  return next;
+}
+
 @Injectable()
 export class WebhooksService {
   constructor(
@@ -143,6 +280,78 @@ export class WebhooksService {
     });
   }
 
+  private async loadPolicy(
+    organizationId: string,
+  ): Promise<{ policy: WebhookRetryPolicy; updatedAt: Date | null; isDefault: boolean }> {
+    const row = await this.prisma.organizationWebhookPolicy.findUnique({
+      where: { organizationId },
+    });
+    if (!row) {
+      return {
+        policy: { ...DEFAULT_WEBHOOK_RETRY_POLICY },
+        updatedAt: null,
+        isDefault: true,
+      };
+    }
+    return {
+      policy: {
+        maxAttempts: row.maxAttempts,
+        baseBackoffMs: row.baseBackoffMs,
+        backoffMultiplier: row.backoffMultiplier,
+        maxBackoffMs: row.maxBackoffMs,
+        timeoutMs: row.timeoutMs,
+      },
+      updatedAt: row.updatedAt,
+      isDefault: false,
+    };
+  }
+
+  async getSettings(organizationId: string): Promise<WebhookRetryPolicyResponse> {
+    const { policy, updatedAt, isDefault } = await this.loadPolicy(organizationId);
+    return {
+      ...policy,
+      schedulePreviewMs: buildBackoffSchedulePreview(policy),
+      updatedAt: updatedAt ? updatedAt.toISOString() : null,
+      isDefault,
+    };
+  }
+
+  async updateSettings(
+    organizationId: string,
+    actorUserId: string | null,
+    input: UpdateWebhookRetryPolicyInput,
+  ): Promise<WebhookRetryPolicyResponse> {
+    const { policy: current } = await this.loadPolicy(organizationId);
+    const next = validateWebhookRetryPolicyInput(input, current);
+    const saved = await this.prisma.organizationWebhookPolicy.upsert({
+      where: { organizationId },
+      create: { organizationId, ...next },
+      update: { ...next },
+    });
+    await this.audit.record({
+      organizationId,
+      userId: actorUserId,
+      actorType: 'USER',
+      action: 'webhook.settings.update',
+      entityType: 'OrganizationWebhookPolicy',
+      entityId: organizationId,
+      detail: `maxAttempts=${saved.maxAttempts} baseBackoffMs=${saved.baseBackoffMs} backoffMultiplier=${saved.backoffMultiplier} maxBackoffMs=${saved.maxBackoffMs} timeoutMs=${saved.timeoutMs}`,
+    });
+    const savedPolicy: WebhookRetryPolicy = {
+      maxAttempts: saved.maxAttempts,
+      baseBackoffMs: saved.baseBackoffMs,
+      backoffMultiplier: saved.backoffMultiplier,
+      maxBackoffMs: saved.maxBackoffMs,
+      timeoutMs: saved.timeoutMs,
+    };
+    return {
+      ...savedPolicy,
+      schedulePreviewMs: buildBackoffSchedulePreview(savedPolicy),
+      updatedAt: saved.updatedAt.toISOString(),
+      isDefault: false,
+    };
+  }
+
   /** Fan out an event to subscribed webhooks (delivery runs in the worker). */
   async emit(organizationId: string, eventType: string, payload: Record<string, unknown>) {
     const hooks = await this.prisma.webhook.findMany({
@@ -156,7 +365,8 @@ export class WebhooksService {
   }
 
   /** Deliver one attempt (called by the worker). Retries transport/5xx via
-   *  delayed re-enqueue, max 3 attempts; every attempt records a row. */
+   *  delayed re-enqueue using the organization's exponential backoff policy;
+   *  every attempt records a row. */
   async deliverAttempt(
     webhookId: string,
     eventType: string,
@@ -165,6 +375,7 @@ export class WebhooksService {
   ): Promise<{ success: boolean; httpStatus: number | null }> {
     const hook = await this.prisma.webhook.findUnique({ where: { id: webhookId } });
     if (!hook || !hook.isActive) return { success: false, httpStatus: null };
+    const { policy } = await this.loadPolicy(hook.organizationId);
     const secret = hook.secretEnc ? safeDecrypt(this.vault, hook.secretEnc) : '';
     const timestamp = Math.floor(Date.now() / 1000).toString();
     // Version 2 binds the replay-protection timestamp to the exact body.
@@ -176,7 +387,7 @@ export class WebhooksService {
       await assertPublicWebhookUrl(hook.url);
       const res = await requestPublicWebhook(hook.url, {
         body: payload,
-        timeoutMs: 10_000,
+        timeoutMs: policy.timeoutMs,
         headers: {
           'content-type': 'application/json',
           'x-alo-event': eventType,
@@ -196,8 +407,9 @@ export class WebhooksService {
       data: { webhookId, eventType, payload, httpStatus, success, attempt, responseNote: note },
     });
     const retryable = httpStatus === null || (httpStatus !== null && httpStatus >= 500);
-    if (!success && retryable && attempt < 3) {
-      await this.queues.enqueueWebhook(webhookId, eventType, payload, attempt + 1, attempt * 2000);
+    if (!success && retryable && attempt < policy.maxAttempts) {
+      const delayMs = computeWebhookBackoffDelayMs(attempt, policy);
+      await this.queues.enqueueWebhook(webhookId, eventType, payload, attempt + 1, delayMs);
     }
     return { success, httpStatus };
   }

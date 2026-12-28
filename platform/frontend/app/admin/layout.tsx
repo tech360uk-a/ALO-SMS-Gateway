@@ -14,6 +14,7 @@ const NAV = [
   { href: '/admin/plans', label: 'Plans' },
   { href: '/admin/smtp', label: 'SMTP & integrations' },
   { href: '/admin/delivery', label: 'Smart delivery' },
+  { href: '/admin/agent', label: 'Agent control' },
   { href: '/admin/owner-contacts', label: 'Owner contacts' },
   { href: '/admin/audit-logs', label: 'Audit logs' },
 ];

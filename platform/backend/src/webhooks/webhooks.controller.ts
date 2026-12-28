@@ -5,7 +5,7 @@ import {
   CurrentUser,
   MembershipRoles,
 } from '../common/auth';
-import { WebhooksService } from './webhooks.service';
+import { UpdateWebhookRetryPolicyInput, WebhooksService } from './webhooks.service';
 
 @Controller('v1/webhooks')
 @MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')
@@ -27,6 +27,23 @@ export class WebhooksController {
     @Body() body: { name: string; url: string; events: string[] },
   ) {
     return this.webhooks.create(orgId, user?.id ?? null, body);
+  }
+
+  @ApiKeyScopes('webhooks:read')
+  @Get('settings')
+  getSettings(@CurrentOrganizationId() orgId: string) {
+    return this.webhooks.getSettings(orgId);
+  }
+
+  @ApiKeyScopes('webhooks:write')
+  @MembershipRoles('OWNER', 'ADMIN')
+  @Patch('settings')
+  updateSettings(
+    @CurrentOrganizationId() orgId: string,
+    @CurrentUser() user: { id: string } | undefined,
+    @Body() body: UpdateWebhookRetryPolicyInput,
+  ) {
+    return this.webhooks.updateSettings(orgId, user?.id ?? null, body);
   }
 
   @ApiKeyScopes('webhooks:read')

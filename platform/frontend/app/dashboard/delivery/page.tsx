@@ -3,6 +3,9 @@
 import { useEffect, useState } from 'react';
 import { apiGet, apiPatch } from '@/lib/api';
 import { ErrorBox, SuccessBox, formatTime, statusBadge } from '@/lib/ui';
+import { MonthlySavingsChart } from '@/components/MonthlySavingsChart';
+import { OtpDeliverySimulatorCard } from '@/components/OtpDeliverySimulatorCard';
+import { WhatsAppTemplatesSection } from '@/components/WhatsAppTemplatesSection';
 
 export default function DeliveryCenterPage() {
   const [analytics, setAnalytics] = useState<any>(null);
@@ -84,6 +87,18 @@ export default function DeliveryCenterPage() {
         <div className="card"><div className="muted">Paid SMS attempts</div><div className="stat">{totals?.paidSms ?? '—'}</div></div>
         <div className="card"><div className="muted">Estimated SMS cost avoided</div><div className="stat">{analytics ? `${(analytics.estimatedSmsCostAvoidedCents / 100).toFixed(2)}` : '—'}</div><div className="muted">Currency units; based on configured unit cost</div></div>
       </div>
+
+      <MonthlySavingsChart
+        data={analytics?.monthlySavingsByChannel ?? []}
+        paidSmsUnitCostCents={analytics?.paidSmsUnitCostCents ?? policy?.paidSmsUnitCostCents ?? 0}
+        totalWhatsAppAvoidedCents={analytics?.whatsappAvoidedCostCents ?? 0}
+        totalOwnSimAvoidedCents={analytics?.ownSimAvoidedCostCents ?? 0}
+        totalPaidSmsSpendCents={analytics?.actualPaidSmsCostCents ?? 0}
+      />
+
+      <OtpDeliverySimulatorCard policy={policy} />
+
+      <WhatsAppTemplatesSection mode="tenant" />
 
       <div className="card">
         <h3>Filters</h3>

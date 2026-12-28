@@ -69,6 +69,9 @@ export class DeliveryAnalyticsService {
       .flatMap((delivery) => delivery.attempts)
       .filter((attempt) => attempt.channel === DeliveryChannel.WHATSAPP);
     const rate = this.costs.deliveryRate(deliveries);
+    const monthlySavingsByChannel = this.costs.monthlySavingsByChannel(deliveries, policy);
+    const whatsappAvoidedCostCents = monthlySavingsByChannel.reduce((s, r) => s + r.whatsappAvoidedCents, 0);
+    const ownSimAvoidedCostCents = monthlySavingsByChannel.reduce((s, r) => s + r.ownSimAvoidedCents, 0);
     return {
       organizationId,
       totals: {
@@ -87,6 +90,9 @@ export class DeliveryAnalyticsService {
       whatsappDeliveryRate: rate.rate,
       whatsappResolvedDeliveries: rate.resolved,
       estimatedSmsCostAvoidedCents: this.costs.estimatedSmsCostAvoided(deliveries, policy),
+      whatsappAvoidedCostCents,
+      ownSimAvoidedCostCents,
+      monthlySavingsByChannel,
       actualPaidSmsCostCents: this.costs.actualPaidSmsCost(deliveries),
       actualWhatsAppCostCents: attempts
         .filter((attempt) => attempt.channel === DeliveryChannel.WHATSAPP)

@@ -785,7 +785,9 @@ export class MessagesService {
       this.prisma.message.count({ where: { organizationId, kind: 'SMS', createdAt: { gte: monthStart } } }),
       this.prisma.emailMessage.count({ where: { organizationId, createdAt: { gte: monthStart } } }),
       this.prisma.message.count({ where: { organizationId, kind: 'OTP', createdAt: { gte: monthStart } } }),
-      this.prisma.deliveryAttempt.count({ where: { organizationId, channel: 'WHATSAPP', requestedAt: { gte: monthStart } } }),
+      this.prisma.deliveryAttempt.count({
+        where: { channel: 'WHATSAPP', createdAt: { gte: monthStart }, delivery: { organizationId } },
+      }),
       this.prisma.apiKey.aggregate({
         where: { organizationId },
         _sum: { requestCount: true },

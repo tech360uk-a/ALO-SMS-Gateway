@@ -12,7 +12,6 @@ const NAV = [
   { href: '/dashboard/devices', label: 'Devices' },
   { href: '/dashboard/pair', label: 'Pair device (QR)' },
   { href: '/dashboard/messages/new', label: 'Send SMS' },
-  { href: '/dashboard/smart-delivery', label: 'Smart delivery' },
   { href: '/dashboard/messages', label: 'Message history' },
   { href: '/dashboard/inbox', label: 'Incoming SMS' },
   { href: '/dashboard/sandbox', label: 'SMS sandbox' },
