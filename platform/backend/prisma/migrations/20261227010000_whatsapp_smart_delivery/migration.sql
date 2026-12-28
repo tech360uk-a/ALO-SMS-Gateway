@@ -4,7 +4,6 @@ CREATE TYPE "DeliveryChannel" AS ENUM ('WHATSAPP', 'OWN_SIM', 'PAID_SMS');
 CREATE TYPE "DeliveryMessageType" AS ENUM ('SMS', 'OTP', 'NOTIFICATION', 'CAMPAIGN', 'MARKETING');
 CREATE TYPE "SmartDeliveryStatus" AS ENUM ('PENDING', 'WHATSAPP_ACCEPTED', 'WHATSAPP_FAILED', 'WHATSAPP_UNKNOWN', 'OWN_SIM_QUEUED', 'PAID_SMS_SENT', 'DELIVERED', 'FAILED', 'CANCELLED', 'UNKNOWN');
 CREATE TYPE "DeliveryAttemptStatus" AS ENUM ('PENDING', 'ACCEPTED', 'DELIVERED', 'FAILED', 'CANCELLED', 'UNKNOWN');
-ALTER TYPE "MembershipRole" ADD VALUE 'VIEWER';
 ALTER TYPE "EmailStatus" ADD VALUE 'SENDING';
 
 -- Align scalar defaults with the current Prisma schema. These statements only
