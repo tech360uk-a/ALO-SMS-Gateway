@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Param,
@@ -29,6 +30,8 @@ import { WhatsAppConsentService } from './whatsapp-consent.service';
 import { WhatsAppEligibilityService } from './whatsapp-eligibility.service';
 import { WhatsAppIntegrationService } from './whatsapp-integration.service';
 import { WhatsAppDeliveryService } from './whatsapp-delivery.service';
+import { WhatsAppTemplateService } from './whatsapp-template.service';
+import { OtpDeliverySimulatorService } from './otp-delivery-simulator.service';
 
 interface Actor { id: string; role?: UserRole }
 
@@ -48,6 +51,8 @@ export class DeliveryController {
     private readonly policies: DeliveryPolicyService,
     private readonly consent: WhatsAppConsentService,
     private readonly eligibility: WhatsAppEligibilityService,
+    private readonly templates: WhatsAppTemplateService,
+    private readonly simulator: OtpDeliverySimulatorService,
   ) {}
 
   @Get('analytics')
@@ -171,6 +176,122 @@ export class DeliveryController {
       whatsappTemplateComponents: body.whatsappTemplateComponents,
     });
   }
+
+  @Post('simulate-otp')
+  @MembershipRoles('OWNER', 'ADMIN', 'MEMBER')
+  @ApiKeyScopes('delivery:write')
+  simulateOtp(
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() actor: Actor | undefined,
+    @Body() body: any,
+  ) {
+    return this.simulator.simulate(organizationId, body ?? {}, {
+      userId: actor?.id ?? null,
+      actorType: actor ? (actor.role === UserRole.SUPER_ADMIN ? 'SUPER_ADMIN' : 'USER') : 'API_KEY',
+    });
+  }
+
+  @Get('simulate-otp/logs')
+  @ApiKeyScopes('delivery:read')
+  simulateOtpLogs(
+    @CurrentOrganizationId() organizationId: string,
+    @Query('take') take?: string,
+  ) {
+    return this.simulator.recentLogs(organizationId, Number(take ?? 20) || 20);
+  }
+
+  @Get('templates')
+  @ApiKeyScopes('delivery:read')
+  listTemplates(
+    @CurrentOrganizationId() organizationId: string,
+    @Query('category') category?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.templates.list({ organizationId, category, status, search });
+  }
+
+  @Post('templates/sync')
+  @MembershipRoles('OWNER', 'ADMIN')
+  @ApiKeyScopes('delivery:write')
+  syncTemplates(
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() actor: Actor | undefined,
+    @Query('quiet') quiet?: string,
+  ) {
+    return this.templates.syncFromMeta(
+      organizationId,
+      actor?.id ?? null,
+      actor ? (actor.role === UserRole.SUPER_ADMIN ? 'SUPER_ADMIN' : 'USER') : 'API_KEY',
+      quiet === '1' || quiet === 'true',
+    );
+  }
+
+  @Post('templates')
+  @MembershipRoles('OWNER', 'ADMIN')
+  @ApiKeyScopes('delivery:write')
+  createTemplate(
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() actor: Actor | undefined,
+    @Body() body: any,
+  ) {
+    return this.templates.create(
+      organizationId,
+      body ?? {},
+      actor?.id ?? null,
+      actor ? (actor.role === UserRole.SUPER_ADMIN ? 'SUPER_ADMIN' : 'USER') : 'API_KEY',
+    );
+  }
+
+  @Patch('templates/:id')
+  @MembershipRoles('OWNER', 'ADMIN')
+  @ApiKeyScopes('delivery:write')
+  updateTemplate(
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() actor: Actor | undefined,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.templates.updateDraft(
+      id,
+      organizationId,
+      body ?? {},
+      actor?.id ?? null,
+      actor ? (actor.role === UserRole.SUPER_ADMIN ? 'SUPER_ADMIN' : 'USER') : 'API_KEY',
+    );
+  }
+
+  @Post('templates/:id/submit')
+  @MembershipRoles('OWNER', 'ADMIN')
+  @ApiKeyScopes('delivery:write')
+  submitTemplate(
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() actor: Actor | undefined,
+    @Param('id') id: string,
+  ) {
+    return this.templates.submitToMeta(
+      id,
+      organizationId,
+      actor?.id ?? null,
+      actor ? (actor.role === UserRole.SUPER_ADMIN ? 'SUPER_ADMIN' : 'USER') : 'API_KEY',
+    );
+  }
+
+  @Delete('templates/:id')
+  @MembershipRoles('OWNER', 'ADMIN')
+  @ApiKeyScopes('delivery:write')
+  deleteTemplate(
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser() actor: Actor | undefined,
+    @Param('id') id: string,
+  ) {
+    return this.templates.remove(
+      id,
+      organizationId,
+      actor?.id ?? null,
+      actor ? (actor.role === UserRole.SUPER_ADMIN ? 'SUPER_ADMIN' : 'USER') : 'API_KEY',
+    );
+  }
 }
 
 @Controller('v1/admin/delivery')
@@ -180,6 +301,7 @@ export class AdminDeliveryController {
     private readonly policies: DeliveryPolicyService,
     private readonly analyticsService: DeliveryAnalyticsService,
     private readonly integrations: WhatsAppIntegrationService,
+    private readonly templates: WhatsAppTemplateService,
   ) {}
 
   @Get('policy/:organizationId')
@@ -209,6 +331,55 @@ export class AdminDeliveryController {
   @Patch('whatsapp')
   updateWhatsapp(@CurrentUser() actor: Actor, @Body() body: any) {
     return this.integrations.update(actor.id, body);
+  }
+
+  @Get('templates')
+  listTemplates(
+    @Query('organizationId') organizationId?: string,
+    @Query('category') category?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.templates.list({ organizationId, category, status, search });
+  }
+
+  @Post('templates/sync')
+  syncTemplates(
+    @CurrentUser() actor: Actor,
+    @Query('organizationId') organizationId?: string,
+    @Query('quiet') quiet?: string,
+  ) {
+    return this.templates.syncFromMeta(
+      organizationId,
+      actor.id,
+      'SUPER_ADMIN',
+      quiet === '1' || quiet === 'true',
+    );
+  }
+
+  @Post('templates')
+  createTemplate(@CurrentUser() actor: Actor, @Body() body: any) {
+    return this.templates.create(body?.organizationId, body ?? {}, actor.id, 'SUPER_ADMIN');
+  }
+
+  @Patch('templates/:id')
+  updateTemplate(@CurrentUser() actor: Actor, @Param('id') id: string, @Body() body: any) {
+    return this.templates.updateDraft(id, undefined, body ?? {}, actor.id, 'SUPER_ADMIN');
+  }
+
+  @Post('templates/:id/submit')
+  submitTemplate(@CurrentUser() actor: Actor, @Param('id') id: string) {
+    return this.templates.submitToMeta(id, undefined, actor.id, 'SUPER_ADMIN');
+  }
+
+  @Post('templates/:id/set-default-auth')
+  setDefaultAuthTemplate(@CurrentUser() actor: Actor, @Param('id') id: string) {
+    return this.templates.setDefaultAuthTemplate(id, actor.id);
+  }
+
+  @Delete('templates/:id')
+  deleteTemplate(@CurrentUser() actor: Actor, @Param('id') id: string) {
+    return this.templates.remove(id, undefined, actor.id, 'SUPER_ADMIN');
   }
 }
 

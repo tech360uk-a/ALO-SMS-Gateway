@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { apiGet, apiPatch } from '@/lib/api';
 import { ErrorBox, SuccessBox } from '@/lib/ui';
+import { WhatsAppTemplatesSection } from '@/components/WhatsAppTemplatesSection';
 
 export default function AdminDeliveryPage() {
   const [organizationId, setOrganizationId] = useState('');
@@ -105,5 +106,7 @@ export default function AdminDeliveryPage() {
         <button disabled={busy} onClick={() => void saveIntegration()}>Save encrypted settings</button>
       </div>
     </div>}
+
+    <WhatsAppTemplatesSection mode="admin" organizationId={organizationId.trim() || undefined} />
   </>;
 }

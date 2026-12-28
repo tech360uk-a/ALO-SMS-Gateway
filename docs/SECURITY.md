@@ -19,3 +19,25 @@ CRM Retrofit requests use the configured HTTPS base URL. AI, GitHub, WhatsApp an
 Jobs are conditionally claimed as `IN_FLIGHT` before `SmsManager`. An interrupted or ambiguous submission is `UNKNOWN` and is **not** automatically retried. Per-segment radio and delivery outcomes are stored in Room and aggregated; a missing callback is not counted as success. Stale radio reports become `UNKNOWN` after 30 minutes, and unconfirmed carrier delivery after 24 hours. Carrier delivery and at-most-once effects across modem/OS crashes still require physical-device verification; there is no transactional guarantee across Room and the cellular modem.
 
 See [CRITICAL_SECURITY_REMEDIATION_REPORT.md](CRITICAL_SECURITY_REMEDIATION_REPORT.md) for verification status and remaining risks.
+
+## Google & platform security safeguards
+
+### Active in this repository
+- **Android transport & backup hardening:** `cleartextTrafficPermitted="false"` with system trust anchors only (`network_security_config.xml`), `allowBackup="false"`, and full cloud-backup/device-transfer exclusions (`data_extraction_rules.xml`, `backup_rules.xml`).
+- **Component & permission boundaries:** Internal receivers/services/providers are `exported="false"`; `SMSBroadcastReceiver` requires `android.permission.BROADCAST_SMS`; release builds enable R8 shrinking and minification.
+- **Credential & crypto protections:** Android Keystore AES-256-GCM on device; server-side AES-256-GCM vault (`ENCRYPTION_KEY`), `scrypt` password hashing, constant-time HMAC-SHA256 verification on Meta webhooks (`X-Hub-Signature-256`) and device heartbeats, and SHA-256 hashed API/pairing/OTP tokens.
+- **Web & API transport headers:** Nginx, Next.js, and NestJS enforce HSTS (`max-age=31536000; includeSubDomains`), `Content-Security-Policy` (`object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, and disabled `X-Powered-By` / Nginx version headers.
+- **Outbound webhook protection:** HTTPS-only URLs without embedded credentials and public-IP resolution checks before every delivery attempt.
+- **Repository secret scanning:** `.gitleaks.toml` and CI secret-scan workflow prevent accidental credential commits.
+
+### Optional external Google security services (require your Google Cloud / Play Console account)
+These are **not** activated without real project IDs/keys so nothing fails closed or fakes protection at runtime:
+- **Google Play Integrity API** (device/app integrity attestation on enrollment and sensitive actions)
+- **Google Play App Signing** & Play Protect verification (managed via your release keystore and Play Console)
+- **Google OSV-Scanner** (`osv-scanner` CLI or GitHub Action) to scan Gradle and npm lockfiles for known vulnerabilities
+- **Google Cloud Armor / Web Risk / reCAPTCHA Enterprise** if deploying behind Google Cloud edge infrastructure
+
+## Authorized security testing boundary
+
+External autonomous offensive/red-team agent frameworks (such as `BitterSecurity/Decepticon`) are **deliberately not integrated** into this production application, Android APK, backend image, or deployment stack. If you run authorized red-team or penetration testing against your own staging environment, execute those tools from a separate, isolated lab workstation under written scope and rules of engagement — never against production credentials, live customer phone numbers, or third-party carrier networks.
+

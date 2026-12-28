@@ -163,31 +163,35 @@ model Organization {
   id                String                      @id @default(cuid())
   name              String
   slug              String                      @unique
-  planId            String?
-  isActive          Boolean                     @default(true)
-  createdAt         DateTime                    @default(now())
-  updatedAt         DateTime                    @updatedAt
-  plan              Plan?                       @relation(fields: [planId], references: [id], onDelete: SetNull)
-  memberships       Membership[]
-  apiKeys           ApiKey[]
-  devices           Device[]
-  pairingSessions   PairingSession[]
-  enrollmentTokens  EnrollmentToken[]
-  messages          Message[]
-  inboundMessages   InboundMessage[]
-  contacts          Contact[]
-  contactGroups     ContactGroup[]
-  templates         Template[]
-  campaigns         Campaign[]
-  suppressions      Suppression[]
-  webhooks          Webhook[]
-  otpChallenges     OtpChallenge[]
-  emailMessages     EmailMessage[]
-  auditLogs         AuditLog[]
-  notifications     Notification[]
-  deliveryPolicy    OrganizationDeliveryPolicy?
-  recipientChannels RecipientChannel[]
-  smartDeliveries   SmartDelivery[]
+  planId              String?
+  isActive            Boolean                        @default(true)
+  lowBatteryThreshold Int                            @default(20)
+  createdAt           DateTime                       @default(now())
+  updatedAt           DateTime                       @updatedAt
+  plan                Plan?                          @relation(fields: [planId], references: [id], onDelete: SetNull)
+  memberships         Membership[]
+  apiKeys             ApiKey[]
+  devices             Device[]
+  pairingSessions     PairingSession[]
+  enrollmentTokens    EnrollmentToken[]
+  messages            Message[]
+  inboundMessages     InboundMessage[]
+  contacts            Contact[]
+  contactGroups       ContactGroup[]
+  templates           Template[]
+  campaigns           Campaign[]
+  suppressions        Suppression[]
+  webhooks            Webhook[]
+  otpChallenges       OtpChallenge[]
+  emailMessages       EmailMessage[]
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+  deliveryPolicy      OrganizationDeliveryPolicy?
+  webhookPolicy       OrganizationWebhookPolicy?
+  alertPreference     OrganizationAlertPreference?
+  recipientChannels   RecipientChannel[]
+  smartDeliveries     SmartDelivery[]
+  whatsAppTemplates   WhatsAppTemplate[]
 
   @@index([planId])
 }
@@ -240,9 +244,10 @@ model Device {
   isCharging      Boolean?
   networkType     String?
   signalDbm       Int?
-  queueDepth      Int?
-  lastHeartbeatAt DateTime?
-  createdAt       DateTime         @default(now())
+  queueDepth            Int?
+  lastHeartbeatAt       DateTime?
+  lastLowBatteryAlertAt DateTime?
+  createdAt             DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
   organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   sims            SimInfo[]
@@ -476,6 +481,17 @@ model WebhookDelivery {
   @@index([webhookId, attemptedAt])
 }
 
+model OrganizationWebhookPolicy {
+  organizationId    String       @id
+  maxAttempts       Int          @default(3)
+  baseBackoffMs     Int          @default(2000)
+  backoffMultiplier Float        @default(2.0)
+  maxBackoffMs      Int          @default(60000)
+  timeoutMs         Int          @default(10000)
+  updatedAt         DateTime     @updatedAt
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
 model OtpChallenge {
   id             String         @id @default(cuid())
   organizationId String
@@ -496,7 +512,6 @@ model OtpChallenge {
 
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, recipient, createdAt])
-  @@index([smartDeliveryId])
 }
 
 model EmailMessage {
@@ -671,6 +686,38 @@ model DeliveryAttempt {
   @@index([providerMessageId])
 }
 
+model WhatsAppTemplate {
+  id                    String                   @id @default(cuid())
+  organizationId        String
+  name                  String
+  language              String                   @default("en_US")
+  category              WhatsAppTemplateCategory @default(UTILITY)
+  status                WhatsAppTemplateStatus   @default(DRAFT)
+  headerText            String?
+  bodyText              String
+  bodyExamples          String[]                 @default([])
+  footerText            String?
+  codeExpirationMinutes Int?
+  addSecurityNote       Boolean                  @default(true)
+  buttons               Json?
+  metaTemplateId        String?
+  metaCategory          String?
+  rejectedReason        String?
+  lastErrorCode         String?
+  lastErrorMessage      String?
+  submittedAt           DateTime?
+  lastSyncedAt          DateTime?
+  createdByUserId       String?
+  updatedByUserId       String?
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+  organization          Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name, language])
+  @@index([organizationId, category, status])
+  @@index([metaTemplateId])
+}
+
 model AuditLog {
   id             String        @id @default(cuid())
   organizationId String?
@@ -703,6 +750,20 @@ model Notification {
   @@index([organizationId, isRead])
 }
 
+model OrganizationAlertPreference {
+  organizationId           String       @id
+  lowBatteryAlertsEnabled  Boolean      @default(false)
+  alertViaEmail            Boolean      @default(true)
+  alertViaWhatsapp         Boolean      @default(false)
+  alertEmails              String[]     @default([])
+  alertWhatsappNumbers     String[]     @default([])
+  cooldownMinutes          Int          @default(60)
+  whatsappTemplateName     String?
+  whatsappTemplateLanguage String       @default("en_US")
+  updatedAt                DateTime     @updatedAt
+  organization             Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
 model OwnerContact {
   id               String    @id @default(cuid())
   phoneHash        String    @unique // SHA-256(E.164); plaintext never stored in source/DB seed files
@@ -713,4 +774,106 @@ model OwnerContact {
   verifiedAt       DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
+}
+
+model AgentConfig {
+  id                     String               @id @default("default")
+  enabled                Boolean              @default(false)
+  autonomyMode           AgentAutonomyMode    @default(PROPOSE_ONLY)
+  defaultStrategy        AgentPlannerStrategy @default(REWOO)
+  maxIterations          Int                  @default(3)
+  maxDailyRuns           Int                  @default(25)
+  maxToolCallsPerRun     Int                  @default(6)
+  coreContextTokenBudget Int                  @default(2000)
+  allowExternalLlm       Boolean              @default(false)
+  providerName           String               @default("DETERMINISTIC_FREE")
+  updatedByUserId        String?
+  updatedAt              DateTime             @updatedAt
+}
+
+model AgentRun {
+  id                String               @id @default(cuid())
+  goal              String
+  strategy          AgentPlannerStrategy @default(REWOO)
+  status            String               @default("COMPLETED")
+  providerUsed      String               @default("DETERMINISTIC_FREE")
+  teamAPlan         Json
+  teamBVerification Json
+  iterationsUsed    Int                  @default(1)
+  toolCallsUsed     Int                  @default(0)
+  estimatedTokens   Int                  @default(0)
+  summary           String
+  createdByUserId   String?
+  createdAt         DateTime             @default(now())
+  proposals         AgentProposal[]
+
+  @@index([createdAt])
+  @@index([status, createdAt])
+}
+
+model AgentProposal {
+  id               String              @id @default(cuid())
+  runId            String?
+  actionType       String
+  title            String
+  rationale        String
+  targetPath       String?
+  organizationId   String?
+  payload          Json
+  unifiedDiff      String?
+  rollbackPlan     String
+  riskLevel        String              @default("LOW")
+  riskScore        Int                 @default(0)
+  verifierPassed   Boolean             @default(false)
+  verifierFindings Json
+  status           AgentProposalStatus @default(AWAITING_APPROVAL)
+  approvedByUserId String?
+  approvedAt       DateTime?
+  executedAt       DateTime?
+  executionResult  Json?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  run              AgentRun?           @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([actionType, createdAt])
+  @@index([runId])
+}
+
+model AgentMemory {
+  id              String          @id @default(cuid())
+  tier            AgentMemoryTier @default(EPISODIC)
+  title           String
+  content         String
+  tags            String[]        @default([])
+  importance      Int             @default(5)
+  pinned          Boolean         @default(false)
+  accessCount     Int             @default(0)
+  lastAccessedAt  DateTime        @default(now())
+  createdByUserId String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([tier, pinned, importance])
+  @@index([lastAccessedAt])
+}
+
+model AgentSkill {
+  id               String           @id @default(cuid())
+  name             String           @unique
+  version          Int              @default(1)
+  description      String
+  category         String           @default("OPERATIONS")
+  promptTemplate   String
+  inputSchema      Json
+  allowedTools     String[]         @default([])
+  status           AgentSkillStatus @default(DRAFT)
+  usageCount       Int              @default(0)
+  successCount     Int              @default(0)
+  verifiedByCheck  Boolean          @default(false)
+  approvedByUserId String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([status, category])
 }

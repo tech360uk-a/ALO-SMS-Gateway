@@ -36,8 +36,12 @@ export class OrganizationsController {
 
   @MembershipRoles('OWNER', 'ADMIN')
   @Patch(':id')
-  rename(@CurrentUser() user: UserCtx, @Param('id') id: string, @Body() body: { name?: string }) {
-    return this.orgs.rename(user.id, id, body.name ?? '', user.role === UserRole.SUPER_ADMIN);
+  update(
+    @CurrentUser() user: UserCtx,
+    @Param('id') id: string,
+    @Body() body: { name?: string; lowBatteryThreshold?: number },
+  ) {
+    return this.orgs.updateOrganization(user.id, id, body ?? {}, user.role === UserRole.SUPER_ADMIN);
   }
 
   @MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')

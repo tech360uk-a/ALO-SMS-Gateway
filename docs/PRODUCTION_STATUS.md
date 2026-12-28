@@ -1,6 +1,6 @@
 # Production status & task register
 
-_Last updated: 2026-12-26 (standalone `platform/` handover directive; `alo-gateway-platform/` marked deprecated)._
+_Last updated: 2026-12-28 (manual GitHub `main` → Ubuntu `git clone`/`git pull` workflow; no GitHub auto-deploy required)._
 
 This is the live register for the master execution directive. **No gate below
 is claimed PASS without executed evidence.** Final state remains
@@ -11,15 +11,16 @@ build/test/deployment/device evidence.
 
 | Gate | State | Evidence / blocker |
 |---|---|---|
-| SOURCE IMPLEMENTED | DONE (LOCAL) | `platform/` Prisma Alpine `binaryTargets` (`linux-musl-openssl-3.0.x`), Node `HEALTHCHECK`, worker healthcheck disabled, `/health` returns `db: ok` / `redis: ok`, `alo-gateway-platform/` archived (`DEPRECATED.md`), Android removed `https://alolabs.net` fallback + routes QR pairing to `/devices/enroll` (issues `deviceSecret` for HMAC heartbeat), API key snippets (cURL/Node/PHP), SMS sandbox simulator (`SIMULATED`), CSV export (formula-safe), `QUICKSTART_INTEGRATION.md`. |
-| AUTOMATED TESTS PASSED | PARTIAL | Android: `compile_applet` + unit tests executed locally (see bottom). `platform/` backend/frontend: source updated; `npm install` / Docker rebuild not available in this sandbox — run in CI and on `alo-server-lap`. |
-| CLOUD DEPLOYMENT VERIFIED | BLOCKED | Needs live Ubuntu (`alo-server-lap`) execution: push to `main`, `docker compose up -d --build`, `prisma migrate deploy`, `prisma:seed`, and `GET /health` returning HTTP 200 with `db: ok` & `redis: ok`. |
+| SOURCE IMPLEMENTED | DONE (LOCAL) | Android app + `platform/` backend/frontend unified on `DeliveryModule` (WhatsApp-first smart delivery, template management with live status polling & variable preview modal, dry-run OTP simulator, Recharts monthly savings chart, configurable webhook exponential-backoff retry & timeout admin settings, low-battery Email/WhatsApp alert preferences with cooldown deduplication, free-first **Autonomous Agent Control Plane** at `/admin/agent` & `docs/AUTONOMOUS_AGENT_ARCHITECTURE.md` covering ReAct/ReWOO/LLMCompiler/ToT, proposal-only evolution, Voyager skills, MemGPT/Reflexion/Generative Agents memory, Lost-in-the-Middle context packing, isolated A2A/MCP registry, and human-gated Super Admin kill-switch controls). All 16 prior snapshot-regression defects repaired. **GitHub `main` push required externally** (this sandbox has no `.git` checkout or push credentials). |
+| AUTOMATED TESTS PASSED | PARTIAL | Android debug compilation verified via `compile_applet`. `platform/` backend/frontend static checks clean (0 conflict markers, 0 broken imports, 0 `Decepticon` references, 8 ordered migrations / 39 tables / 20 enums matched 1:1, all controller route orders verified, 9/9 `deploy/ubuntu/*.sh` pass `bash -n`). `tsc`, Jest, `prisma validate`/`migrate deploy`, `next build`, and Docker builds not executed here (`node_modules`, PostgreSQL, Redis, Docker unavailable). |
+| CLOUD DEPLOYMENT VERIFIED | BLOCKED | Needs live Ubuntu execution from `main`: `git clone` / `git pull origin main`, configure `platform/.env` (`chmod 600`), `cd platform && docker compose up -d --build`, TLS cert setup, `prisma:seed`, and `GET /health` returning HTTP 200. |
 | ANDROID HARDWARE VERIFIED | BLOCKED | Needs a physical Android device with updated APK installed, permissions granted, QR paired to `platform/`, and **Send Heartbeat** returning **HTTP 200**. |
-| PHYSICAL SIM SMS VERIFIED | BLOCKED | Needs one verified E2E run on a real SIM: create API Key → `POST /api/communication/v1/sms/send` → `SENDING → SENT → DELIVERED` → signed webhook received. (Dashboard **SMS sandbox** is `SIMULATED` only and never counts as carrier proof.) |
+| PHYSICAL SIM SMS VERIFIED | BLOCKED | Needs one verified E2E run on a real SIM: create API Key → `POST /api/communication/v1/sms/send` → `SENDING → SENT → DELIVERED` → signed webhook received. |
+| WHATSAPP PROVIDER VERIFIED | BLOCKED | Needs real Meta WABA credentials (`accessToken`, `phoneNumberId`, `businessAccountId`, `webhookSecret`, `webhookVerifyToken`), approved templates, and live webhook `delivered`/`failed` verification in `/admin/delivery`. |
 | OWNER CONTACTS VERIFIED | NOT_STARTED | Bootstrap via protected server env (`OWNER_PHONES`) on the deployed backend only, then execute `docs/OWNER_VERIFICATION_PROCEDURE.md` (no owner phone numbers hardcoded). |
-| SECURITY REVIEW PASSED | PARTIAL | Code-level hardening + CSV formula-injection neutralization + strict HTTPS validation + no default `alolabs.net` fallback. Pending live CI secret-scan/ShellCheck/lint + staging check. |
-| BACKUP RESTORE VERIFIED | BLOCKED | Scripts written (`deploy/ubuntu/backup-platform.sh`, `restore-platform.sh`); execute isolated restore test against staging PostgreSQL and record evidence. |
-| PRODUCTION RELEASE PUBLISHED | BLOCKED | Requires GitHub push + owner keystore in CI secrets (`ANDROID_KEYSTORE_BASE64`) — see `docs/RELEASING.md`. |
+| SECURITY REVIEW PASSED | PARTIAL | Code-level hardening, raw-body HMAC-SHA256 webhook verification, AES-256-GCM secret storage, and zero leaked live keys confirmed statically. Live CI secret-scan/ShellCheck/lint and staging review pending. |
+| BACKUP RESTORE VERIFIED | BLOCKED | Scripts written (`deploy/ubuntu/backup-platform.sh`, `restore-platform.sh`, `bash -n` clean); execute isolated restore test against staging PostgreSQL and record evidence. |
+| PRODUCTION RELEASE PUBLISHED | BLOCKED | Requires pushing to GitHub `main` + owner upload keystore (`KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) — see `docs/RELEASING.md`. |
 
 ## Done (this branch)
 

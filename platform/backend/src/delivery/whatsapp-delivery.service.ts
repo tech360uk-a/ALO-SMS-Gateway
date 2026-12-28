@@ -50,6 +50,32 @@ export class WhatsAppDeliveryService {
     return Boolean(await this.configuration());
   }
 
+  /** Internal server-only config for Meta template management endpoints. Never return accessToken to callers. */
+  async getTemplateRuntimeConfig(): Promise<{
+    configured: boolean;
+    graphApiVersion: string;
+    businessAccountId: string | null;
+    accessToken: string | null;
+  }> {
+    const row = await this.prisma.whatsAppIntegration.findUnique({ where: { id: 'singleton' } });
+    const graphApiVersion = row?.apiVersion && /^v\d+\.\d+$/.test(row.apiVersion) ? row.apiVersion : 'v21.0';
+    const businessAccountId = row?.businessAccountId?.trim() || null;
+    let accessToken: string | null = null;
+    if (row?.accessTokenEnc) {
+      try {
+        accessToken = this.vault.decrypt(row.accessTokenEnc);
+      } catch {
+        accessToken = null;
+      }
+    }
+    return {
+      configured: Boolean(row?.isActive && businessAccountId && accessToken),
+      graphApiVersion,
+      businessAccountId,
+      accessToken,
+    };
+  }
+
   async send(input: WhatsAppSendInput): Promise<WhatsAppSendResult> {
     let config;
     try {

@@ -17,30 +17,91 @@ ports are ever opened toward phones.
 | Edge      | Nginx TLS termination (`nginx/`)             |
 | Certs     | Let's Encrypt (certbot on the host)          |
 
-## Quick start (Ubuntu + Docker)
+## Manual Ubuntu Deployment (GitHub `main` → Ubuntu Server)
+
+> **No GitHub auto-deployment is used or required.** The owner clones or pulls the `main` branch directly on the Ubuntu host and runs Docker Compose locally. No GitHub-hosted runner or GitHub Actions workflow is required to deploy to production.
+
+### 1. Initial deployment
 
 ```bash
+git clone <GITHUB_REPOSITORY_URL> alo-gateway
+cd alo-gateway
+cp platform/.env.example platform/.env
+chmod 600 platform/.env
+# Edit platform/.env and fill real secrets (NEVER commit this file):
+#   POSTGRES_PASSWORD, DATABASE_URL, JWT_SECRET (openssl rand -hex 32),
+#   ENCRYPTION_KEY (openssl rand -hex 32), CORS_ORIGINS, DOMAIN, CERTBOT_EMAIL
+# Optional first-run bootstrap: SUPER_ADMIN_EMAIL, SUPER_ADMIN_PASSWORD, OWNER_PHONES
+
 cd platform
-cp .env.example .env        # fill real secrets (openssl rand -hex 32)
-# optional first-run bootstrap: set SUPER_ADMIN_EMAIL / SUPER_ADMIN_PASSWORD
-docker compose up -d --build
-docker compose exec backend npx prisma migrate deploy   # (also runs automatically for backend)
-docker compose exec backend npm run prisma:seed         # plans + optional super admin / owner contacts
+docker compose up -d --build postgres redis backend worker frontend
+docker compose exec backend npm run prisma:seed   # plans + optional super admin / owner contacts
 ```
 
-The backend container runs `prisma migrate deploy` before starting the API.
-An initial migration is committed at `backend/prisma/migrations/20261225000000_init/`
-(generated from `schema.prisma`; SQL syntax validated with a PostgreSQL parser,
-first live `migrate deploy` must still be exercised on staging).
+The `backend` container automatically runs `npx prisma migrate deploy` on startup across all 5 ordered migrations under `backend/prisma/migrations/`.
 
-Obtain certificates before starting nginx with HTTPS:
+### 2. HTTPS certificate issuance & Nginx startup
+
+Before starting `nginx`, provision TLS certificates for `$DOMAIN` (e.g., via host `certbot certonly --standalone` on port 80 while `nginx` is stopped), copy or bind `/etc/letsencrypt` into the `certs` Docker volume, then start `nginx`:
 
 ```bash
-docker compose up -d postgres redis backend worker frontend   # nginx stopped until certs exist
-certbot certonly --webroot -w ./nginx/html -d "$DOMAIN" --email "$CERTBOT_EMAIL" --agree-tos
-# place/copy certs into the `certs` volume path /etc/letsencrypt/live/<DOMAIN>/
+# Example: issue cert on host (stop anything bound to port 80 first)
+sudo certbot certonly --standalone -d "$DOMAIN" --email "$CERTBOT_EMAIL" --agree-tos --no-eff-email
+
+# Copy host certs into the named Compose volume `certs`
+docker volume create platform_certs
+docker run --rm -v /etc/letsencrypt:/src:ro -v platform_certs:/dst alpine \
+  sh -c "cp -aL /src/. /dst/"
+
 docker compose up -d nginx
 ```
+
+### 3. Subsequent updates (`main` branch)
+
+```bash
+cd alo-gateway
+git pull origin main
+cd platform
+docker compose up -d --build
+```
+
+The `backend` container re-runs `npx prisma migrate deploy` safely on startup (idempotent). No manual source-file editing is required on Ubuntu.
+
+### 4. Health checks
+
+```bash
+cd alo-gateway/platform
+docker compose ps
+docker compose exec backend node -e "fetch('http://127.0.0.1:3000/health').then(async r=>{console.log(r.status,await r.text());process.exit(r.ok?0:1)})"
+curl -fsS "https://<DOMAIN>/health"
+docker compose logs --tail=50 backend worker frontend nginx
+```
+
+### 5. Backup, restore & rollback
+
+```bash
+# 1) Create verified backup (pg_dump + config archive + .sha256 sidecars)
+bash deploy/ubuntu/backup-platform.sh
+
+# 2) Isolated restore test (safe — loads into throwaway DB, never touches production)
+bash deploy/ubuntu/restore-platform.sh platform/backups/<db-TIMESTAMP.sql.gz>
+
+# 3) Application rollback to a previous Git commit
+cd alo-gateway
+git log -n 5 --oneline
+git checkout <PREVIOUS_COMMIT_SHA>
+cd platform
+docker compose up -d --build
+```
+
+> **Production DB restore** requires explicit dual confirmation (`CONFIRM_RESTORE=restore-production FORCE_DB_RESTORE=true`) and automatically writes a fresh safety dump before overwriting data.
+
+### 6. Android application build (manual)
+
+Android source and Gradle files live in this same repository. Open the root directory in Android Studio (or run `./gradlew :app:assembleDebug` with JDK 17) to build locally. Signed Play/production builds require your owner-controlled keystore via `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` (see `docs/RELEASING.md`).
+
+> **Note:** Live WhatsApp Cloud API delivery/templates and webhooks remain **`BLOCKED`** until valid Meta Business Platform credentials are configured in **Admin → Delivery administration** (`/admin/delivery`). See `docs/WHATSAPP_SMART_DELIVERY_SETUP.md` and `docs/WHATSAPP_WEBHOOKS.md`.
+
 
 ## Environment (platform/.env)
 

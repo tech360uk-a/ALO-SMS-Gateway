@@ -1,0 +1,57 @@
+# Optional isolated AI Gateway sidecars for ALO Labs Super Admin Agent Control Plane.
+# Kept SEPARATE from platform/docker-compose.yml so core SMS/WhatsApp/webhook services
+# stay lightweight and unaffected unless you explicitly opt into a profile.
+#
+# Usage (from platform/ directory on Ubuntu):
+#   docker compose -f docker-compose.yml -f docker-compose.ai-sidecars.yml --profile ai-ollama up -d
+#   docker compose -f docker-compose.yml -f docker-compose.ai-sidecars.yml --profile ai-litellm up -d
+#   docker compose -f docker-compose.yml -f docker-compose.ai-sidecars.yml --profile ai-openhinge up -d
+#
+# Security:
+# - Zero host ports published by default (reachable only on the internal Docker network).
+# - Zero access to PostgreSQL SMS tables, ENCRYPTION_KEY, JWT_SECRET, or Meta WABA tokens.
+# - Configure provider keys ONLY inside platform/.env (chmod 600). NEVER commit secrets.
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai-ollama", "ai-litellm"]
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    expose:
+      - "11434"
+    security_opt:
+      - no-new-privileges:true
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    profiles: ["ai-litellm"]
+    restart: unless-stopped
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+    expose:
+      - "4000"
+    security_opt:
+      - no-new-privileges:true
+    # Mount your reviewed litellm_config.yaml read-only when routing multiple providers:
+    # volumes:
+    #   - ./litellm_config.yaml:/app/config.yaml:ro
+    # command: ["--config", "/app/config.yaml", "--port", "4000"]
+
+  openhinge:
+    # Build/pull from your audited tag/digest of github.com/openhinge/openhinge
+    # rather than floating images in production.
+    image: ${OPENHINGE_IMAGE:-ghcr.io/openhinge/openhinge:latest}
+    profiles: ["ai-openhinge"]
+    restart: unless-stopped
+    expose:
+      - "8787"
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - openhinge_data:/data
+
+volumes:
+  ollama_data:
+  openhinge_data:

@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EncryptionVault, randomHex, sha256Hex } from '../common/security';
 import { RateLimitService } from '../common/rate-limit';
 import { AuditService } from '../audit/audit.service';
+import { BatteryAlertService } from './battery-alert.service';
 
 export interface SimTelemetryInput {
   subscriptionId: number;
@@ -44,6 +45,7 @@ export class DevicesService {
     private readonly vault: EncryptionVault,
     private readonly audit: AuditService,
     private readonly rateLimit: RateLimitService,
+    private readonly batteryAlerts: BatteryAlertService,
   ) {}
 
   devicePolicy() {
@@ -301,6 +303,9 @@ export class DevicesService {
       },
     });
     if (input.sims?.length) await this.upsertSims(device.id, input.sims);
+    await this.batteryAlerts
+      .evaluateHeartbeatAlert(device.id, organizationId, input.batteryPercent, input.isCharging)
+      .catch(() => undefined);
     const pendingJobsCount = await this.prisma.message.count({
       where: { organizationId, status: 'QUEUED' },
     });

@@ -5,10 +5,12 @@ on:
     branches: [main, master, "arena/**"]
     paths:
       - "platform/**"
+      - "packages/**"
       - ".github/workflows/platform-ci.yml"
   pull_request:
     paths:
       - "platform/**"
+      - "packages/**"
       - ".github/workflows/platform-ci.yml"
   workflow_dispatch:
 
@@ -31,23 +33,75 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: platform/backend/package-lock.json
       - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-      - name: Generate Prisma client
-        run: npx prisma generate
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            echo "::notice title=No lockfile::platform/backend/package-lock.json not found; using npm install (matching Dockerfile)."
+            npm install --no-audit --no-fund
+          fi
+      - name: Validate Prisma schema & generate client
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci?schema=public
+        run: |
+          npx prisma validate
+          npx prisma generate
       - name: Typecheck
-        run: npx tsc --noEmit -p tsconfig.json
+        run: |
+          set +e
+          npx tsc --noEmit -p tsconfig.json 2>&1 | tee /tmp/backend-tsc.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            printf '### Backend typecheck failure\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 100 /tmp/backend-tsc.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Backend typecheck::$(grep -E 'error TS[0-9]+' /tmp/backend-tsc.log | head -n 20 | tr '\n' ' ' | cut -c 1-3800)"
+          fi
+          exit "$result"
       - name: Unit tests
-        run: npm test
+        run: |
+          set +e
+          npm test 2>&1 | tee /tmp/backend-test.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            printf '### Backend unit test failure\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 /tmp/backend-test.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Backend tests::$(tail -n 25 /tmp/backend-test.log | tr '\n' ' ' | cut -c 1-3800)"
+          fi
+          exit "$result"
       - name: Build
         run: npm run build
-      - name: Initial migration present and lockfile consistent
+      - name: Verify Prisma migrations ordering and uniqueness
         run: |
           test -s prisma/migrations/20261225000000_init/migration.sql
           test -s prisma/migrations/migration_lock.toml
           grep -q 'CREATE TABLE "Organization"' prisma/migrations/20261225000000_init/migration.sql
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const root = "prisma/migrations";
+            const dirs = fs.readdirSync(root).filter(d => fs.statSync(path.join(root, d)).isDirectory()).sort();
+            if (dirs.length === 0) throw new Error("No migrations found");
+            const types = new Map(), tables = new Map();
+            for (const d of dirs) {
+              const p = path.join(root, d, "migration.sql");
+              if (!fs.existsSync(p) || fs.statSync(p).size === 0) throw new Error("Empty or missing " + p);
+              const sql = fs.readFileSync(p, "utf8");
+              for (const m of sql.matchAll(/CREATE TYPE\s+"?(\w+)"?/gi)) {
+                if (types.has(m[1])) throw new Error(`Duplicate CREATE TYPE ${m[1]} in ${types.get(m[1])} and ${d}`);
+                types.set(m[1], d);
+              }
+              for (const m of sql.matchAll(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"?(\w+)"?/gi)) {
+                if (tables.has(m[1])) throw new Error(`Duplicate CREATE TABLE ${m[1]} in ${tables.get(m[1])} and ${d}`);
+                tables.set(m[1], d);
+              }
+            }
+            console.log(`Validated ${dirs.length} ordered migrations (${tables.size} tables, ${types.size} enums).`);
+          '
 
   frontend:
     name: Frontend typecheck and build
@@ -60,14 +114,40 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: platform/frontend/package-lock.json
       - name: Install dependencies
-        run: npm ci --no-audit --no-fund
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            echo "::notice title=No lockfile::platform/frontend/package-lock.json not found; using npm install (matching Dockerfile)."
+            npm install --no-audit --no-fund
+          fi
       - name: Typecheck
-        run: npm run typecheck
+        run: |
+          set +e
+          npm run typecheck 2>&1 | tee /tmp/frontend-tsc.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            printf '### Frontend typecheck failure\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 100 /tmp/frontend-tsc.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Frontend typecheck::$(grep -E 'error TS[0-9]+' /tmp/frontend-tsc.log | head -n 20 | tr '\n' ' ' | cut -c 1-3800)"
+          fi
+          exit "$result"
       - name: Build
-        run: npm run build
+        run: |
+          set +e
+          npm run build 2>&1 | tee /tmp/frontend-build.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            printf '### Frontend build failure\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 /tmp/frontend-build.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Frontend build::$(tail -n 25 /tmp/frontend-build.log | tr '\n' ' ' | cut -c 1-3800)"
+          fi
+          exit "$result"
 
   docker-images:
     name: Docker images build (smoke)
