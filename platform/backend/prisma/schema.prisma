@@ -114,58 +114,6 @@ enum EmailStatus {
   FAILED
 }
 
-enum WhatsAppTemplateCategory {
-  AUTHENTICATION
-  UTILITY
-  MARKETING
-}
-
-enum AgentAutonomyMode {
-  READ_ONLY
-  PROPOSE_ONLY
-}
-
-enum AgentPlannerStrategy {
-  REACT
-  REWOO
-  LLM_COMPILER
-  TREE_OF_THOUGHTS
-}
-
-enum AgentProposalStatus {
-  DRAFT
-  VERIFYING
-  AWAITING_APPROVAL
-  APPROVED
-  EXECUTED
-  REJECTED
-  ROLLED_BACK
-}
-
-enum AgentMemoryTier {
-  CORE
-  EPISODIC
-  ARCHIVAL
-  REFLEXION
-}
-
-enum AgentSkillStatus {
-  DRAFT
-  VERIFIED
-  APPROVED
-  DEPRECATED
-}
-
-enum WhatsAppTemplateStatus {
-  DRAFT
-  SUBMISSION_BLOCKED
-  PENDING
-  APPROVED
-  REJECTED
-  PAUSED
-  DISABLED
-}
-
 model Plan {
   id                String         @id @default(cuid())
   name              String         @unique
@@ -599,10 +547,24 @@ model SmtpSettings {
 }
 
 model IntegrationSettings {
-  id                String   @id @default("singleton")
-  whatsappBridgeUrl String?
-  whatsappApiKeyEnc String?
-  updatedAt         DateTime @updatedAt
+  id                          String   @id @default("singleton")
+  whatsappBridgeUrl           String?
+  whatsappApiKeyEnc           String?
+  // Official Meta WhatsApp Business Platform / Cloud API (secrets AES-256-GCM encrypted)
+  whatsappPhoneNumberId       String?
+  whatsappBusinessAccountId   String?
+  whatsappGraphApiVersion     String   @default("v21.0")
+  whatsappAccessTokenEnc      String?
+  whatsappAppSecretEnc        String?
+  whatsappWebhookVerifyTokenEnc String?
+  whatsappAuthTemplateName    String?
+  whatsappAuthTemplateLang    String   @default("en_US")
+  // Optional Paid SMS fallback provider (secrets AES-256-GCM encrypted)
+  paidSmsEnabled              Boolean  @default(false)
+  paidSmsProviderUrl          String?
+  paidSmsApiKeyEnc            String?
+  paidSmsSenderId             String?
+  updatedAt                   DateTime @updatedAt
 }
 
 // Official WhatsApp Cloud API configuration. Credentials are vault-encrypted
