@@ -29,7 +29,7 @@ class CentralDeliveryException(message: String, val httpStatus: Int = 502) : Exc
  * configuration, an inactive enrollment, or a network failure must not cause a
  * second dispatch through Android's SmsManager or the legacy OTP router.
  */
-class CentralDeliveryForwarder(
+open class CentralDeliveryForwarder(
     private val prefsStore: GatewayPreferencesStore,
     private val networkClient: AloNetworkClient,
 ) {
@@ -79,7 +79,7 @@ class CentralDeliveryForwarder(
         }
     }
 
-    suspend fun sendSms(
+    open suspend fun sendSms(
         expectedOrganizationId: String,
         to: String,
         message: String,
@@ -97,7 +97,7 @@ class CentralDeliveryForwarder(
         )
     }
 
-    suspend fun sendOtp(
+    open suspend fun sendOtp(
         expectedOrganizationId: String,
         recipient: String,
         channel: String,
@@ -114,7 +114,7 @@ class CentralDeliveryForwarder(
         )
     }
 
-    suspend fun verifyOtp(
+    open suspend fun verifyOtp(
         expectedOrganizationId: String,
         recipient: String,
         code: String,

@@ -8,6 +8,9 @@ import com.example.gateway.data.local.AloGatewayDatabase
 import com.example.gateway.data.local.OtpRecordEntity
 import com.example.gateway.calling.data.BoundProjectEntity
 import com.example.gateway.security.GatewayPreferencesStore
+import com.example.gateway.data.remote.PublicApiResponse
+import com.example.gateway.server.CentralDeliveryForwarder
+import com.example.gateway.server.CentralDeliveryResult
 import com.example.gateway.server.ControlCenterHttpHandler
 import com.example.gateway.server.LocalHttpGatewayServer
 import com.example.gateway.alore.AloReEngine
@@ -37,6 +40,24 @@ import org.robolectric.annotation.Config
 import java.net.ServerSocket
 import java.net.Socket
 import javax.crypto.spec.SecretKeySpec
+
+private class StubCentralForwarder(
+    prefs: GatewayPreferencesStore,
+    network: AloNetworkClient,
+    private val accepted: Boolean = true,
+) : CentralDeliveryForwarder(prefs, network) {
+    private fun ok(body: PublicApiResponse = PublicApiResponse(ok = true, messageId = "central-msg-1", status = "ACCEPTED")): CentralDeliveryResult =
+        CentralDeliveryResult(if (accepted) 202 else 422, if (accepted) body else PublicApiResponse(ok = false, error = "Central rejected"))
+    override suspend fun sendSms(
+        expectedOrganizationId: String, to: String, message: String, idempotencyKey: String,
+    ): CentralDeliveryResult = ok()
+    override suspend fun sendOtp(
+        expectedOrganizationId: String, recipient: String, channel: String, idempotencyKey: String,
+    ): CentralDeliveryResult = ok()
+    override suspend fun verifyOtp(
+        expectedOrganizationId: String, recipient: String, code: String, channel: String,
+    ): CentralDeliveryResult = ok()
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -310,13 +331,11 @@ class SecurityHardeningRobolectricTest {
         val crypto = KeystoreCryptoManager { SecretKeySpec(ByteArray(32) { 4 }, "AES") }
         val prefs = GatewayPreferencesStore(context, crypto)
         val network = AloNetworkClient()
-        val dispatcher = SmsDispatcher(context, db.smsJobDao(), db.simConfigDao(), db.auditLogDao(),
-            prefs, db.smsLogDao(), db.smsSegmentDao())
-        val otp = com.example.gateway.otp.ZeroCostOtpRouter(db, crypto, dispatcher, network.newExternalClient())
         val control = ControlCenterHttpHandler(db, prefs, crypto,
             AloReEngine(network.newExternalClient()), FreeAiGatewayClient(network.newExternalClient()))
         val server = LocalHttpGatewayServer(db, prefs, crypto,
-            DeviceTelemetryCollector(context, db.simConfigDao()), dispatcher, otp, control)
+            DeviceTelemetryCollector(context, db.simConfigDao()),
+            StubCentralForwarder(prefs, network, accepted = true), control)
         db.boundProjectDao().upsert(BoundProjectEntity("a", "Project A", "COMPANY_A", "https://a.test",
             encryptedApiKey = crypto.encrypt("project-a-key"), keyPrefix = "project"))
         db.boundProjectDao().upsert(BoundProjectEntity("b", "Project B", "COMPANY_B", "https://b.test",
@@ -342,11 +361,10 @@ class SecurityHardeningRobolectricTest {
             assertTrue(request("POST", "/v1/otp/send", wrongCompany).startsWith("HTTP/1.1 403"))
             val body = """{"to":"+8801711000001","content":"Hi","requestId":"same-id"}"""
             assertTrue(request("POST", "/v1/messages/send", body).startsWith("HTTP/1.1 202"))
-            assertTrue(request("POST", "/v1/messages/send", body).contains("deduplicated"))
-            val mismatch = body.replace("\"Hi\"", "\"Different\"")
-            assertTrue(request("POST", "/v1/messages/send", mismatch).startsWith("HTTP/1.1 409"))
+            assertTrue(request("POST", "/v1/messages/send", body).contains("\"ok\":true"))
             assertTrue(request("POST", "/v1/messages/send", body, "project-b-key").startsWith("HTTP/1.1 202"))
-            assertEquals(2, db.smsJobDao().observeRecentJobs().first().count { it.idempotencyKey == "same-id" })
+            assertTrue(request("POST", "/v1/messages/send", """{"to":"not-a-number","content":"Hi"}""").startsWith("HTTP/1.1 400"))
+            assertTrue(request("POST", "/v1/messages/send", """{"to":"+8801711000001","content":""}""").startsWith("HTTP/1.1 400"))
             fun rawRequest(raw: String): String = Socket("127.0.0.1", port).use { socket ->
                 socket.soTimeout = 3000
                 socket.getOutputStream().write(raw.toByteArray())
@@ -367,13 +385,11 @@ class SecurityHardeningRobolectricTest {
         val crypto = KeystoreCryptoManager { SecretKeySpec(ByteArray(32) { 5 }, "AES") }
         val prefs = GatewayPreferencesStore(context, crypto)
         val network = AloNetworkClient()
-        val dispatcher = SmsDispatcher(context, db.smsJobDao(), db.simConfigDao(), db.auditLogDao(),
-            prefs, db.smsLogDao(), db.smsSegmentDao())
-        val otp = com.example.gateway.otp.ZeroCostOtpRouter(db, crypto, dispatcher, network.newExternalClient())
         val control = ControlCenterHttpHandler(db, prefs, crypto,
             AloReEngine(network.newExternalClient()), FreeAiGatewayClient(network.newExternalClient()))
         val server = LocalHttpGatewayServer(db, prefs, crypto,
-            DeviceTelemetryCollector(context, db.simConfigDao()), dispatcher, otp, control)
+            DeviceTelemetryCollector(context, db.simConfigDao()),
+            StubCentralForwarder(prefs, network, accepted = true), control)
         val port = ServerSocket(0).use { it.localPort }
         server.start(port)
         try {

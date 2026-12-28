@@ -79,7 +79,7 @@ async function bootstrap(): Promise<void> {
     QUEUE_SMART_DELIVERY_FALLBACK,
     async (job) => {
       const { smartDeliveryId } = job.data as { smartDeliveryId: string };
-      await smartRouter.processFallbackJob(smartDeliveryId, `worker-${process.pid}`);
+      await deliveryRouter.reconcileAndMaybeFallback(smartDeliveryId);
     },
     { connection },
   );

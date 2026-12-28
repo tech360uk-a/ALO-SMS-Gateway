@@ -19,6 +19,7 @@ import com.example.gateway.otp.ZeroCostOtpRouter
 import com.example.gateway.security.GatewayPreferencesStore
 import com.example.gateway.security.KeystoreCryptoManager
 import com.example.gateway.server.ControlCenterHttpHandler
+import com.example.gateway.server.CentralDeliveryForwarder
 import com.example.gateway.server.LocalHttpGatewayServer
 import com.example.gateway.sms.PermissionManager
 import com.example.gateway.sms.SmsDispatcher
@@ -74,7 +75,9 @@ class RepositoryCoreRobolectricTest {
         val external = OkHttpClient()
         val otp = ZeroCostOtpRouter(db, crypto, dispatcher, external)
         val handler = ControlCenterHttpHandler(db, prefs, crypto, AloReEngine(external), FreeAiGatewayClient(external))
-        val localServer = LocalHttpGatewayServer(db, prefs, crypto, telemetry, dispatcher, otp, handler)
+        val network = AloNetworkClient()
+        val centralForwarder = CentralDeliveryForwarder(prefs, network)
+        val localServer = LocalHttpGatewayServer(db, prefs, crypto, telemetry, centralForwarder, handler)
         repository = GatewayRepository(
             database = db,
             networkClient = AloNetworkClient(),
