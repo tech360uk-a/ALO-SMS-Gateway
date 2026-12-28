@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.scrollToAndAssertIsDisplayed
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -348,14 +349,9 @@ class SmsGatewayRobolectricTest {
         composeRule.onNodeWithTag("parse_qr_payload_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("enrollment_screen")
-            .performScrollToNode(hasText("Verified Pairing Contract"))
-        composeRule.onNodeWithText("Verified Pairing Contract").assertIsDisplayed()
-        composeRule.onNodeWithTag("enrollment_screen")
-            .performScrollToNode(hasTestTag("complete_qr_enrollment_button"))
+        composeRule.onNodeWithText("Verified Pairing Contract").scrollToAndAssertIsDisplayed()
         composeRule.onNodeWithTag("complete_qr_enrollment_button")
-            .performScrollTo()
-            .assertIsDisplayed()
+            .scrollToAndAssertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
 
