@@ -42,7 +42,18 @@ jobs:
           elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
             RANGE="${{ github.event.before }}..${{ github.sha }}"
           else
-            RANGE=""
+            # New-branch push: "new changes" are everything relative to the
+            # base branch, not the whole history (which would re-report
+            # already-reviewed fixtures). Full history is fetched by the
+            # checkout step, so a merge-base is always available.
+            MERGE_BASE="$(git merge-base origin/main HEAD 2>/dev/null || git merge-base origin/master HEAD 2>/dev/null || true)"
+            if [ -n "${MERGE_BASE}" ]; then
+              RANGE="${MERGE_BASE}..HEAD"
+            else
+              # Fallback for an unrelated-history branch: scan the first
+              # commit of this branch instead of the full history.
+              RANGE="$(git rev-list --max-parents=0 HEAD)..HEAD"
+            fi
           fi
           echo "Scanning range: ${RANGE:-<single commit>}"
           if [ -n "${RANGE}" ]; then

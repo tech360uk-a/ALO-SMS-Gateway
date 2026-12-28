@@ -349,8 +349,8 @@ class SmsGatewayRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("enrollment_screen")
-            .performScrollToNode(hasText("Decoded Cluster Provisioning Contract"))
-        composeRule.onNodeWithText("Decoded Cluster Provisioning Contract").assertIsDisplayed()
+            .performScrollToNode(hasText("Verified Pairing Contract"))
+        composeRule.onNodeWithText("Verified Pairing Contract").assertIsDisplayed()
         composeRule.onNodeWithTag("enrollment_screen")
             .performScrollToNode(hasTestTag("complete_qr_enrollment_button"))
         composeRule.onNodeWithTag("complete_qr_enrollment_button")
