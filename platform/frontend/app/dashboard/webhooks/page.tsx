@@ -7,7 +7,7 @@ import { ErrorBox, SuccessBox, formatTime } from '@/lib/ui';
 const EVENTS = [
   'message.accepted', 'message.assigned', 'message.sending', 'message.sent',
   'message.delivered', 'message.unknown', 'message.failed', 'message.received',
-  'device.online', 'device.offline', 'campaign.completed', 'otp.verified',
+  'device.online', 'device.offline', 'device.battery_low', 'campaign.completed', 'otp.verified',
 ];
 
 interface WebhookRetrySettings {

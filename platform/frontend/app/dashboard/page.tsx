@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { apiGet } from '@/lib/api';
-import { AnimatedNumber, ErrorBox, formatTime } from '@/lib/ui';
+import { apiGet, apiPost, getOrgId } from '@/lib/api';
+import { AnimatedNumber, ErrorBox, SuccessBox, formatTime, useMe } from '@/lib/ui';
 import { downloadCsv } from '@/lib/csv';
 
 interface Usage {
@@ -29,10 +29,18 @@ const PIPELINE_STAGES: Array<{
 ];
 
 export default function OverviewPage() {
+  const { me } = useMe();
   const [usage, setUsage] = useState<Usage | null>(null);
   const [stats, setStats] = useState<Array<{ status: string; _count: { _all: number } }>>([]);
   const [devices, setDevices] = useState<any[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [testingDeviceId, setTestingDeviceId] = useState<string | null>(null);
+  const [webhookNotice, setWebhookNotice] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null);
+
+  const activeOrgId = getOrgId() ?? me?.organizations?.[0]?.id ?? null;
+  const activeMembershipRole = me?.organizations?.find((org) => org.id === activeOrgId)?.role;
+  const canTestBatteryWebhook =
+    me?.role === 'SUPER_ADMIN' || activeMembershipRole === 'OWNER' || activeMembershipRole === 'ADMIN';
 
   useEffect(() => {
     (async () => {
@@ -106,6 +114,28 @@ export default function OverviewPage() {
     });
     const stamp = exportedAt.slice(0, 10);
     downloadCsv(`alo-battery-telemetry-${stamp}.csv`, headers, rows);
+  }
+
+  async function handleTestBatteryWebhook(device: any) {
+    if (!device?.id || testingDeviceId) return;
+    setTestingDeviceId(device.id);
+    setWebhookNotice(null);
+    setError(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        queuedCount: number;
+        message: string;
+      }>(`/v1/devices/${encodeURIComponent(device.id)}/test-battery-webhook`, {});
+      setWebhookNotice({
+        kind: res.queuedCount > 0 ? 'ok' : 'warn',
+        text: res.message,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to dispatch test battery webhook');
+    } finally {
+      setTestingDeviceId(null);
+    }
   }
 
   return (
@@ -195,6 +225,12 @@ export default function OverviewPage() {
           Low warning threshold: <strong>{lowBatteryThreshold}%</strong>{' '}
           (<Link href="/dashboard/settings">configure</Link>).
         </p>
+        {webhookNotice?.kind === 'ok' && <SuccessBox message={webhookNotice.text} />}
+        {webhookNotice?.kind === 'warn' && (
+          <div className="muted" style={{ marginTop: 8, padding: '8px 12px', border: '1px solid var(--alo-warning-border)', borderRadius: 8 }}>
+            {webhookNotice.text} <Link href="/dashboard/webhooks">Open Webhooks</Link>
+          </div>
+        )}
 
         <div className="battery-summary-grid">
           <div className="battery-summary-tile">
@@ -307,6 +343,20 @@ export default function OverviewPage() {
                       {formatTime(device.lastHeartbeatAt)}
                     </span>
                   </div>
+                  {isLow && canTestBatteryWebhook && (
+                    <div className="row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className="secondary"
+                        style={{ minHeight: 36, fontSize: 12 }}
+                        aria-label={`Test low-battery webhook dispatch for ${device.name || 'Android Gateway'}`}
+                        disabled={testingDeviceId !== null}
+                        onClick={() => void handleTestBatteryWebhook(device)}
+                      >
+                        {testingDeviceId === device.id ? 'Dispatching…' : 'Test webhook alert'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}

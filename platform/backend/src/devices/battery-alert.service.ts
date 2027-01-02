@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { EmailService } from '../email/email.service';
 import { WhatsAppDeliveryService } from '../delivery/whatsapp-delivery.service';
+import { WebhooksService } from '../webhooks/webhooks.service';
 import { maskEmail, maskPhone, normalizePhone } from '../common/security';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -222,6 +223,7 @@ export class BatteryAlertService {
     private readonly prisma: PrismaService,
     private readonly email: EmailService,
     private readonly whatsapp: WhatsAppDeliveryService,
+    private readonly webhooks: WebhooksService,
     private readonly audit: AuditService,
   ) {}
 
@@ -516,12 +518,40 @@ export class BatteryAlertService {
       }
     }
 
+    let webhookQueued = 0;
+    try {
+      const hooks = await this.prisma.webhook.findMany({
+        where: { organizationId, isActive: true },
+        select: { events: true },
+      });
+      webhookQueued = hooks.filter(
+        (hook) => Array.isArray(hook.events) && (hook.events.includes('*') || hook.events.includes('device.battery_low')),
+      ).length;
+      if (webhookQueued > 0) {
+        await this.webhooks.emit(organizationId, 'device.battery_low', {
+          test: false,
+          deviceId: device.id,
+          deviceName: device.name,
+          organizationName: orgName,
+          batteryPercent: level,
+          isCharging: isCharging === true,
+          threshold,
+          belowThreshold: true,
+          dispatchedAt: now.toISOString(),
+        });
+      }
+    } catch (err) {
+      this.logger.warn(`Low-battery webhook emit failed for ${device.id}: ${err instanceof Error ? err.message : 'ERROR'}`);
+      webhookQueued = 0;
+    }
+
     const emailNote = pref.alertViaEmail
       ? `emailQueued=${emailQueued}`
       : 'email=off';
     const waNote = pref.alertViaWhatsapp
       ? `whatsappAccepted=${whatsappAccepted}/${pref.alertWhatsappNumbers.length}${whatsappSkipped.length ? ` skipped=${whatsappSkipped.join(',')}` : ''}`
       : 'whatsapp=off';
+    const whNote = `webhookQueued=${webhookQueued}`;
 
     await this.audit.record({
       organizationId,
@@ -529,9 +559,103 @@ export class BatteryAlertService {
       action: 'device.battery.alert_sent',
       entityType: 'Device',
       entityId: device.id,
-      detail: `battery=${level}% threshold=${threshold}% ${emailNote} ${waNote} customEmails=${pref.alertEmails.map(maskEmail).join(',') || 'admins'}`,
+      detail: `battery=${level}% threshold=${threshold}% ${emailNote} ${waNote} ${whNote} customEmails=${pref.alertEmails.map(maskEmail).join(',') || 'admins'}`,
     });
 
     return { triggered: true, emailQueued, whatsappAccepted };
+  }
+
+  /**
+   * Administrative manual test dispatch for low-battery webhook notifications.
+   * Queues a real HMAC-signed `device.battery_low` event through WebhooksService
+   * so admins can verify endpoint delivery, signatures, and retry handling.
+   */
+  async testBatteryWebhookDispatch(
+    organizationId: string,
+    deviceId: string,
+    actorUserId: string | null,
+    now: Date = new Date(),
+  ): Promise<{
+    ok: boolean;
+    eventType: 'device.battery_low';
+    deviceId: string;
+    deviceName: string;
+    queuedCount: number;
+    message: string;
+  }> {
+    const device = await this.prisma.device.findFirst({
+      where: { id: deviceId, organizationId },
+      select: {
+        id: true,
+        name: true,
+        batteryPercent: true,
+        isCharging: true,
+        lastHeartbeatAt: true,
+        organization: {
+          select: {
+            name: true,
+            lowBatteryThreshold: true,
+          },
+        },
+      },
+    });
+    if (!device) {
+      throw new NotFoundException('Device not found in this organization');
+    }
+
+    const threshold =
+      typeof device.organization.lowBatteryThreshold === 'number'
+        ? device.organization.lowBatteryThreshold
+        : DEFAULT_ALERT_PREFERENCES.lowBatteryThreshold;
+    const activeHooks = await this.prisma.webhook.findMany({
+      where: { organizationId, isActive: true },
+      select: { id: true, events: true },
+    });
+    const eventType = 'device.battery_low' as const;
+    const queuedCount = activeHooks.filter(
+      (hook) => Array.isArray(hook.events) && (hook.events.includes('*') || hook.events.includes(eventType)),
+    ).length;
+
+    const belowThreshold =
+      typeof device.batteryPercent === 'number' &&
+      device.isCharging !== true &&
+      device.batteryPercent < threshold;
+
+    if (queuedCount > 0) {
+      await this.webhooks.emit(organizationId, eventType, {
+        test: true,
+        deviceId: device.id,
+        deviceName: device.name,
+        organizationName: device.organization.name,
+        batteryPercent: device.batteryPercent,
+        isCharging: device.isCharging,
+        threshold,
+        belowThreshold,
+        lastHeartbeatAt: device.lastHeartbeatAt ? device.lastHeartbeatAt.toISOString() : null,
+        dispatchedAt: now.toISOString(),
+      });
+    }
+
+    await this.audit.record({
+      organizationId,
+      userId: actorUserId,
+      actorType: 'USER',
+      action: 'device.battery.webhook_test',
+      entityType: 'Device',
+      entityId: device.id,
+      detail: `event=${eventType} queued=${queuedCount} battery=${device.batteryPercent ?? 'unknown'}% threshold=${threshold}% belowThreshold=${belowThreshold}`,
+    });
+
+    return {
+      ok: queuedCount > 0,
+      eventType,
+      deviceId: device.id,
+      deviceName: device.name,
+      queuedCount,
+      message:
+        queuedCount > 0
+          ? `Queued test "${eventType}" webhook dispatch to ${queuedCount} active endpoint(s) for ${device.name}.`
+          : `No active webhook endpoint is subscribed to "${eventType}" (or "*"). Enable it in Webhooks settings.`,
+    };
   }
 }

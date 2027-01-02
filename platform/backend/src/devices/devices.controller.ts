@@ -21,6 +21,7 @@ import {
 } from '../common/auth';
 import { constantTimeEqual, hmacSha256Hex } from '../common/security';
 import { DevicesService, SimTelemetryInput } from './devices.service';
+import { BatteryAlertService } from './battery-alert.service';
 
 interface SimpleReq {
   headers: Record<string, string | string[] | undefined>;
@@ -121,7 +122,10 @@ export class InternalDevicesController {
 @Controller('v1/devices')
 @MembershipRoles('OWNER', 'ADMIN', 'MEMBER', 'VIEWER')
 export class DevicesController {
-  constructor(private readonly devices: DevicesService) {}
+  constructor(
+    private readonly devices: DevicesService,
+    private readonly batteryAlerts: BatteryAlertService,
+  ) {}
 
   @ApiKeyScopes('devices:read')
   @Get()
@@ -188,6 +192,17 @@ export class DevicesController {
     @Param('id') id: string,
   ) {
     return this.devices.setStatus(orgId, id, DeviceStatus.ACTIVE, user?.id ?? null);
+  }
+
+  @ApiKeyScopes('devices:write')
+  @MembershipRoles('OWNER', 'ADMIN')
+  @Post(':id/test-battery-webhook')
+  testBatteryWebhook(
+    @CurrentOrganizationId() orgId: string,
+    @CurrentUser() user: { id: string } | undefined,
+    @Param('id') id: string,
+  ) {
+    return this.batteryAlerts.testBatteryWebhookDispatch(orgId, id, user?.id ?? null);
   }
 
   @ApiKeyScopes('devices:write')

@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
   BatteryAlertService,
   DEFAULT_ALERT_PREFERENCES,
@@ -14,10 +14,13 @@ function createHarness(options: {
   whatsappConfigured?: boolean;
   whatsappResult?: { status: 'ACCEPTED' | 'FAILED' | 'UNKNOWN' | 'UNAVAILABLE'; reason: string };
   claimCount?: number;
+  webhooks?: Array<{ id: string; events: string[] }>;
+  device?: Record<string, any> | null;
 } = {}) {
   const notifications: any[] = [];
   const queuedEmails: any[] = [];
   const waCalls: any[] = [];
+  const webhookEmits: any[] = [];
   const audits: any[] = [];
   let storedLastAlert = options.lastLowBatteryAlertAt ?? null;
   let storedThreshold = options.threshold ?? 20;
@@ -51,21 +54,32 @@ function createHarness(options: {
       ),
     },
     device: {
-      findFirst: jest.fn(async () => ({
-        id: 'dev_1',
-        name: 'Gateway Pixel',
-        lastLowBatteryAlertAt: storedLastAlert,
-        organization: {
-          name: 'Acme Org',
-          lowBatteryThreshold: storedThreshold,
-          alertPreference: storedPref,
-        },
-      })),
+      findFirst: jest.fn(async () =>
+        options.device === null
+          ? null
+          : {
+              id: 'dev_1',
+              name: 'Gateway Pixel',
+              batteryPercent: 14,
+              isCharging: false,
+              lastHeartbeatAt: new Date('2026-12-28T02:55:00.000Z'),
+              lastLowBatteryAlertAt: storedLastAlert,
+              ...(options.device ?? {}),
+              organization: {
+                name: 'Acme Org',
+                lowBatteryThreshold: storedThreshold,
+                alertPreference: storedPref,
+              },
+            },
+      ),
       updateMany: jest.fn(async ({ data }: any) => {
         if (options.claimCount === 0) return { count: 0 };
         storedLastAlert = data.lastLowBatteryAlertAt;
         return { count: 1 };
       }),
+    },
+    webhook: {
+      findMany: jest.fn(async () => options.webhooks ?? []),
     },
     notification: {
       create: jest.fn(async ({ data }: any) => {
@@ -93,6 +107,12 @@ function createHarness(options: {
     }),
   };
 
+  const webhooks: any = {
+    emit: jest.fn(async (organizationId: string, eventType: string, payload: Record<string, unknown>) => {
+      webhookEmits.push({ organizationId, eventType, payload });
+    }),
+  };
+
   const audit: any = {
     record: jest.fn(async (entry: any) => {
       audits.push(entry);
@@ -100,11 +120,12 @@ function createHarness(options: {
   };
 
   return {
-    service: new BatteryAlertService(prisma, email, whatsapp, audit),
+    service: new BatteryAlertService(prisma, email, whatsapp, webhooks, audit),
     prisma,
     notifications,
     queuedEmails,
     waCalls,
+    webhookEmits,
     audits,
     getLastAlert: () => storedLastAlert,
   };
@@ -233,5 +254,43 @@ describe('BatteryAlertService', () => {
     const res = await h.service.evaluateHeartbeatAlert('dev_1', 'org_1', 26, false);
     expect(res).toEqual({ triggered: false, emailQueued: 0, whatsappAccepted: 0 });
     expect(h.getLastAlert()).toBeNull();
+  });
+
+  test('testBatteryWebhookDispatch queues device.battery_low for matching webhooks and records audit', async () => {
+    const h = createHarness({
+      threshold: 20,
+      webhooks: [
+        { id: 'wh_1', events: ['device.battery_low'] },
+        { id: 'wh_2', events: ['*'] },
+        { id: 'wh_3', events: ['message.delivered'] },
+      ],
+    });
+    const res = await h.service.testBatteryWebhookDispatch('org_1', 'dev_1', 'user_1');
+    expect(res.ok).toBe(true);
+    expect(res.queuedCount).toBe(2);
+    expect(h.webhookEmits).toHaveLength(1);
+    expect(h.webhookEmits[0]).toMatchObject({
+      organizationId: 'org_1',
+      eventType: 'device.battery_low',
+      payload: {
+        test: true,
+        deviceId: 'dev_1',
+        batteryPercent: 14,
+        threshold: 20,
+        belowThreshold: true,
+      },
+    });
+    expect(h.audits[0].action).toBe('device.battery.webhook_test');
+  });
+
+  test('testBatteryWebhookDispatch reports zero queued when no matching webhook exists and throws on missing device', async () => {
+    const none = createHarness({ webhooks: [{ id: 'wh_1', events: ['message.sent'] }] });
+    const res = await none.service.testBatteryWebhookDispatch('org_1', 'dev_1', 'user_1');
+    expect(res.ok).toBe(false);
+    expect(res.queuedCount).toBe(0);
+    expect(none.webhookEmits).toHaveLength(0);
+
+    const missing = createHarness({ device: null });
+    await expect(missing.service.testBatteryWebhookDispatch('org_1', 'missing', 'user_1')).rejects.toThrow(NotFoundException);
   });
 });
